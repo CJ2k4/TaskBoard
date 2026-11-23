@@ -33,10 +33,9 @@ services:
     # (numInstances is not configurable on the free plan; uncomment on a paid one.)
     # numInstances: 1
     envVars:
-      # Not a config file — a signal. JwtService refuses to boot with the committed dev
-      # secret when a "prod" profile is active, so this is what arms that guard.
-      - key: SPRING_PROFILES_ACTIVE
-        value: prod
+      # No SPRING_PROFILES_ACTIVE: nothing reads a "prod" profile. The JWT guard is fail-closed —
+      # JwtService refuses to boot without JWT_SECRET, and refuses the public dev secret unless
+      # the "dev" profile is on — so there is no profile left to forget. Never set "dev" here.
       # Render injects PORT itself (10000 by default) and the app would honour it, since
       # application.properties reads ${PORT:8080}. Pinned to 8080 anyway so that the bound
       # port, the Dockerfile's EXPOSE and Render's port detection all agree on one number

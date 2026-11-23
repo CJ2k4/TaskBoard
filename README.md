@@ -27,6 +27,12 @@ cd frontend && cp .env.example .env.local && npm install && npm run dev
 
 `docker compose --profile dev up` additionally starts pgAdmin on http://localhost:5050 (dev only).
 
+`./mvnw spring-boot:run` turns on the **`dev` profile**, which supplies a throwaway JWT secret
+(`application-dev.properties`). Anything else (an IDE run configuration, `java -jar`, the Docker
+image) has no secret and refuses to boot until you add `dev` to its active profiles or set
+`JWT_SECRET`. That is deliberate: the app fails closed rather than sign tokens with a value
+published in this repo.
+
 ## Tests and checks
 
 These are exactly what CI runs, so a clean pass locally means a green badge.
@@ -70,6 +76,7 @@ deploy the backend with a placeholder origin first and correct it at the end.
    cd server
    docker build -t taskboard-api .
    time docker run --rm --memory=512m --cpus=0.1 -p 8081:8081 -e PORT=8081 \
+     -e JWT_SECRET="$(openssl rand -base64 48)" \
      -e JAVA_OPTS="-Xmx256m -XX:MaxMetaspaceSize=128m -Xss512k -XX:TieredStopAtLevel=1 -XX:+UseSerialGC -XX:+ExitOnOutOfMemoryError" \
      -e DB_HOST=host.docker.internal -e DB_PORT=5432 -e DB_NAME=taskboard \
      -e DB_USERNAME=taskboard -e DB_PASSWORD=taskboard taskboard-api
@@ -145,8 +152,8 @@ Everything on Render is set by `render.yaml`; the table is what it sets and why.
 |---|---|---|---|
 | `DB_URL` | Render | yes | JDBC URL of Neon's **direct** endpoint with `?sslmode=require` — see [Connecting to Neon](#connecting-to-neon). Overrides `DB_HOST`/`DB_PORT`/`DB_NAME`, which stay unset (they exist for local dev's composed default) |
 | `DB_USERNAME` / `DB_PASSWORD` | Render | yes | Neon role and password, kept **out** of `DB_URL` |
-| `SPRING_PROFILES_ACTIVE` | Render | yes (`prod`) | arms `JwtService`'s weak-secret guard — that is its only job |
-| `JWT_SECRET` | Render | yes | ≥ 32 bytes (`openssl rand -base64 48`). Rotating it logs everyone out |
+| `JWT_SECRET` | Render | yes | ≥ 32 bytes (`openssl rand -base64 48`). **No default**: unset, the app refuses to boot. Rotating it logs everyone out |
+| `SPRING_PROFILES_ACTIVE` | — | **no** | leave unset. Nothing reads a `prod` profile, and `dev` would re-enable the public dev JWT secret |
 | `JWT_ACCESS_TTL` / `JWT_REFRESH_TTL` | Render | no | ISO-8601; default `PT15M` / `P7D` |
 | `GOOGLE_CLIENT_ID` | Render | yes | must equal the frontend's |
 | `APP_CORS_ALLOWED_ORIGINS` | Render | yes | comma-separated **exact** origins, **no trailing slash**; covers both REST and the `/ws` handshake |

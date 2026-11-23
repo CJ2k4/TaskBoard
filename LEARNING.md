@@ -2787,6 +2787,113 @@ a table.
 
 ---
 
+## Phase 0 — Production hardening
+
+Shipping proved the app runs somewhere else. Phase 0 is the cheapest set of fixes between "it runs"
+and "it can be trusted with someone's data". It doesn't add a single feature. It closes the gaps
+where one bad day loses data or leaks it.
+
+### Step 0.1 — The database that deletes itself, and a backup you've actually restored · _2026-11-23_
+
+**Goal:** get production data onto a database with no expiry date, back it up every night off-site,
+and prove the backup restores.
+
+**Files:** `render.yaml` (database block removed), `.github/workflows/db-backup.yml` (new),
+`README.md` ("Connecting to Neon", "Backups and restore").
+
+> **Concepts:** free-tier limits as hard expiries · logical backup (`pg_dump -Fc`) · client/server
+> major-version rules · public-key encryption with `age` · a restore drill
+
+**What happened.** The Render deploy used Render's free Postgres, and a free Render database is
+**deleted 30 days after it is created**. That isn't a quota you can stay under; it's a timer. By the
+time this step began, it had already gone off: the database no longer existed. That is the whole
+argument for this phase in one sentence. Production moved to **Neon** (Postgres 16, Singapore, next
+to the Render service), reached through the `DB_URL` escape hatch the config already had.
+
+**Why a backup when Neon already has point-in-time restore.** Neon's restore lives *inside the Neon
+account it protects*. Lose the account, hit a billing problem, or delete the project by mistake, and
+the restore goes with it. A real backup is a copy somewhere else.
+
+**The workflow, and the two traps in it.**
+
+1. **`pg_dump` refuses to dump a server newer than itself.** The Mac had `pg_dump` 15, Neon runs 16.
+   So the workflow runs `pg_dump` from the official `postgres:16-alpine` image, which pins the client
+   to exactly the right major version.
+2. **The repo is public, so anyone can download its workflow artifacts.** A plain dump uploaded as an
+   artifact would publish every user's data. The dump is encrypted *on the runner, before upload*,
+   with `age` to a **public key** stored as a repo variable. Only the private key can decrypt, and it
+   never touches GitHub. That is asymmetric encryption doing what it's for: anyone can lock, only
+   you can unlock.
+
+A dump that exits 0 can still be useless (the wrong database, an empty one), so the workflow also
+reads the archive's table of contents (`pg_restore --list`) and fails unless every app table has its
+data in it. The first run passed: 20 KB, 60 TOC entries, all seven tables present.
+
+**The restore drill is the part that counts.** The encrypted dump was downloaded, decrypted, restored
+into a throwaway container on port 5433, and the app was booted against it. Flyway reporting the
+schema "up to date" with **no migrations applied** is the signal: the app recognised the restored
+database as its own, rather than building a fresh empty one. Production's boards showed up on
+localhost. Then the container and the plaintext dump were deleted, because it was real user data.
+
+The lesson worth keeping: **a backup you have never restored is a hope, not a backup.** The steps
+that feel like overhead (encrypting, verifying, the drill) are exactly the ones that decide whether
+the backup exists on the day you need it.
+
+### Step 0.3 — Fail closed: a missing secret should stop the app, not weaken it · _2026-11-24_
+
+**Goal:** make it impossible for a deployment to sign JWTs with the dev secret that is published in
+this repo, even when someone forgets a setting.
+
+**Files:** `application.properties`, `application-dev.properties` (new),
+`src/test/resources/config/application.properties` (new), `pom.xml`, `JwtService`,
+`JwtServiceTest`, `render.yaml`.
+
+> **Concepts:** fail-open vs fail-closed · Spring profiles · config precedence
+> (`classpath:/config/` beats `classpath:/`) · test-only resources · testing a guard both ways
+
+**The bug.** The JWT secret had a default baked into `application.properties`, and a guard refused
+that default **only if a `prod` profile was active**. Look at what that means: safety depended on
+someone *remembering* to set `SPRING_PROFILES_ACTIVE=prod`. Forget it and the app booted happily on
+a secret anyone can read on GitHub, and anyone could forge a token for any user. That is **fail-open**:
+when configuration is missing, the system picks the unsafe option.
+
+**The fix flips the default.** Instead of "refuse the dev secret if someone opted into production",
+it's "refuse unless someone opted into dev":
+
+- `app.jwt.secret=${JWT_SECRET:}` has **no default**. `JwtService` throws at startup on a blank
+  secret, with a message that says exactly what to set.
+- The dev secret moved to `application-dev.properties`, which only loads under the `dev` profile.
+  `./mvnw spring-boot:run` turns that profile on (`spring-boot-maven-plugin` → `<profiles>`), so
+  local dev still needs zero setup.
+- Belt and braces: even if someone copies the dev secret into `JWT_SECRET` by hand, it's refused
+  outside `dev`.
+
+**How the tests get a secret without touching a single test class.** Spring Boot reads
+`classpath:/config/application.properties` *after* `classpath:/application.properties`, so a value
+there wins. A file at `src/test/resources/config/application.properties` is on the classpath **only
+during tests** and never ships in the jar. It holds a test-only secret, and every test class picks
+it up with no `@ActiveProfiles` or `@TestPropertySource` needed.
+
+**Testing the guard both ways.** `JwtService` now takes Spring's `Environment` instead of a raw
+profile string, so the unit test can hand it a `MockEnvironment` and check the guard without booting
+Spring: blank secret → refused, dev secret with no profile → refused, dev secret under `dev` →
+allowed. Then the real jar was run four ways:
+
+| Run | Result |
+|---|---|
+| `java -jar`, no `JWT_SECRET` | exits 1: "app.jwt.secret is not set…" |
+| `java -jar`, dev secret pasted into `JWT_SECRET` | exits 1: "…public dev secret outside the dev profile" |
+| `java -jar`, random `JWT_SECRET` | boots, `/api/health` ok |
+| `./mvnw spring-boot:run` | boots with `profile is active: "dev"` |
+
+Suite: **125 tests, 0 failures** (122 + the 3 guard tests).
+
+**The lesson worth keeping:** when a safety check depends on someone remembering to turn it on, it
+isn't a safety check. Design so the *forgotten* setting is the safe one: a missing secret should be
+a crash at boot, which is loud and immediate, rather than a quiet hole you discover later.
+
+---
+
 ## Quick command reference
 
 ```bash

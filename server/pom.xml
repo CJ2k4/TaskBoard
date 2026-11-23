@@ -110,6 +110,15 @@
             <plugin>
                 <groupId>org.springframework.boot</groupId>
                 <artifactId>spring-boot-maven-plugin</artifactId>
+                <configuration>
+                    <!-- `./mvnw spring-boot:run` is only ever local dev, so it runs with the "dev"
+                         profile: application-dev.properties supplies the throwaway JWT secret that
+                         application.properties deliberately leaves unset. Affects run/start only,
+                         never the packaged jar. -->
+                    <profiles>
+                        <profile>dev</profile>
+                    </profiles>
+                </configuration>
             </plugin>
         </plugins>
     </build>
