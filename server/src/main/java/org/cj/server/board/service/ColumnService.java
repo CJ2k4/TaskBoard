@@ -21,8 +21,8 @@ import org.cj.server.common.ranking.LexoRank;
 import org.cj.server.common.ranking.RankExhaustedException;
 
 /**
- * Column business logic. Every operation is authorized by delegating to
- * {@link BoardService#requireBoardAccess} — a column is only reachable through a board the user
+ * Column business logic. Every write is authorized and serialized by delegating to
+ * {@link BoardService#requireBoardWrite} — a column is only reachable through a board the user
  * is a member of, so we never repeat access logic here. Columns are board <em>content</em>, so
  * every mutation requires {@link Role#EDITOR}; viewers get a 403.
  *
@@ -48,7 +48,7 @@ public class ColumnService {
     /** Append a column to the end of a board the caller can edit. */
     @Transactional
     public BoardColumn create(UUID boardId, UUID userId, String title) {
-        boardService.requireBoardAccess(boardId, userId, Role.EDITOR);
+        boardService.requireBoardWrite(boardId, userId, Role.EDITOR);
         String lastRank = columns.findFirstByBoardIdOrderByRankDesc(boardId)
                 .map(BoardColumn::getRank)
                 .orElse(null);
@@ -161,13 +161,15 @@ public class ColumnService {
     }
 
     /**
-     * Load a column and assert the caller holds at least {@code required} on its board — 404 if
-     * the column is gone or the board isn't theirs, 403 if their role is too weak.
+     * Lock a column's board and assert the caller holds at least {@code required} on it, then load
+     * the column — 404 if the column is gone or the board isn't theirs, 403 if their role is too
+     * weak. The column is read only after the lock (see {@code CardService#requireCardOnBoard}).
      */
     private BoardColumn requireColumnOnBoard(UUID columnId, UUID userId, Role required) {
-        BoardColumn column = columns.findById(columnId)
+        UUID boardId = columns.findBoardIdById(columnId)
                 .orElseThrow(() -> new NotFoundException("Column not found"));
-        boardService.requireBoardAccess(column.getBoardId(), userId, required);
-        return column;
+        boardService.requireBoardWrite(boardId, userId, required);
+        return columns.findById(columnId)
+                .orElseThrow(() -> new NotFoundException("Column not found"));
     }
 }

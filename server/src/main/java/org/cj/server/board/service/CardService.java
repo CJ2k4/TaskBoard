@@ -28,8 +28,8 @@ import org.cj.server.common.ranking.LexoRank;
 import org.cj.server.common.ranking.RankExhaustedException;
 
 /**
- * Card business logic. Like columns, every operation is authorized through
- * {@link BoardService#requireBoardAccess} against the card's board, at {@link Role#EDITOR} —
+ * Card business logic. Like columns, every write is authorized and serialized through
+ * {@link BoardService#requireBoardWrite} against the card's board, at {@link Role#EDITOR} —
  * cards are board content, so viewers can read them but never change them.
  *
  * <p>Two M2 specifics: new cards are <b>appended</b> within their column via {@link LexoRank},
@@ -61,16 +61,20 @@ public class CardService {
     /** Append a card to the end of a column on a board the caller can edit. */
     @Transactional
     public Card create(UUID columnId, UUID userId, String title, String description) {
-        BoardColumn column = columns.findById(columnId)
+        UUID boardId = columns.findBoardIdById(columnId)
                 .orElseThrow(() -> new NotFoundException("Column not found"));
-        boardService.requireBoardAccess(column.getBoardId(), userId, Role.EDITOR);
+        boardService.requireBoardWrite(boardId, userId, Role.EDITOR);
+        // Re-check under the lock: the column may have been deleted while we waited for it.
+        if (!columns.existsById(columnId)) {
+            throw new NotFoundException("Column not found");
+        }
 
         String lastRank = cards.findFirstByColumnIdAndDeletedAtIsNullOrderByRankDesc(columnId)
                 .map(Card::getRank)
                 .orElse(null);
         String rank = LexoRank.between(lastRank, null);
         // boardId is taken from the column — keeping the denormalized copy correct by construction.
-        Card saved = cards.save(Card.create(columnId, column.getBoardId(), title, description, rank));
+        Card saved = cards.save(Card.create(columnId, boardId, title, description, rank));
         announce(saved, userId, BoardEventType.CARD_CREATED);
         return saved;
     }
@@ -128,9 +132,9 @@ public class CardService {
      */
     @Transactional
     public Card restore(UUID cardId, UUID userId) {
+        lockBoardOf(cardId, userId, Role.EDITOR);
         Card card = cards.findById(cardId)
                 .orElseThrow(() -> new NotFoundException("Card not found"));
-        boardService.requireBoardAccess(card.getBoardId(), userId, Role.EDITOR);
         if (!card.isBinned()) {
             throw new ConflictException("Card is not in the bin");
         }
@@ -259,18 +263,25 @@ public class CardService {
     }
 
     /**
-     * Load a <b>live</b> card and assert the caller holds at least {@code required} on its board
-     * — 404 if the card is gone or the board isn't theirs, 403 if their role is too weak.
+     * Lock a card's board and assert the caller holds at least {@code required} on it, then load
+     * the <b>live</b> card — 404 if the card is gone or the board isn't theirs, 403 if their role
+     * is too weak. The card is read only after the lock, so the caller never writes back a copy
+     * that a concurrent write has since changed.
      *
      * <p>A binned card is treated as gone: to everything except the bin listing and
      * {@link #restore}, a card in the bin does not exist, so editing or moving one is a 404
      * rather than a silent write to a card nobody can see.
      */
     private Card requireCardOnBoard(UUID cardId, UUID userId, Role required) {
-        Card card = cards.findById(cardId)
+        lockBoardOf(cardId, userId, required);
+        return cards.findById(cardId)
                 .filter(c -> !c.isBinned())
                 .orElseThrow(() -> new NotFoundException("Card not found"));
-        boardService.requireBoardAccess(card.getBoardId(), userId, required);
-        return card;
+    }
+
+    private void lockBoardOf(UUID cardId, UUID userId, Role required) {
+        UUID boardId = cards.findBoardIdById(cardId)
+                .orElseThrow(() -> new NotFoundException("Card not found"));
+        boardService.requireBoardWrite(boardId, userId, required);
     }
 }
