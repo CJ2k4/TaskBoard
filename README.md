@@ -277,6 +277,3 @@ around to inspect.
 ## Docs
 
 - [`project-scope.md`](project-scope.md) — what the product is, plus the full data model
-- [`implementation-plan.md`](implementation-plan.md) — the ordered milestones (M0 → M6)
-- [`CLAUDE.md`](CLAUDE.md) — architecture, conventions, and the decisions behind them
-- [`LEARNING.md`](LEARNING.md) — a step-by-step walkthrough of how it was built

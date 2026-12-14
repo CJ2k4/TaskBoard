@@ -24,3 +24,7 @@ out/
 
 # Claude skills
 .claude/skills/
+# Private docs (kept locally, not published)
+/CLAUDE.md
+/LEARNING.md
+/implementation-plan.md

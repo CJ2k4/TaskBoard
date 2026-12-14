@@ -3,7 +3,7 @@
 /**
  * The client-side session: who's logged in, and the token used to prove it.
  *
- * Token strategy (a deliberate learning-time trade-off — see LEARNING.md):
+ * Token strategy (a deliberate learning-time trade-off):
  *  - The **access token** lives only in memory (React state + a ref). It vanishes on
  *    reload, which is the point — a short-lived credential shouldn't linger on disk.
  *  - The **refresh token** is persisted to `localStorage`, so a reload can exchange it
