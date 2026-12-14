@@ -9,6 +9,7 @@ import java.util.stream.Collectors;
 
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import org.cj.server.auth.entity.User;
@@ -160,7 +161,7 @@ public class BoardService {
      */
     @Transactional
     public Board update(UUID boardId, UUID userId, String name, String description) {
-        Board board = requireBoardAccess(boardId, userId, Role.OWNER);
+        Board board = requireBoardWrite(boardId, userId, Role.OWNER);
         board.edit(name, description);
         Board saved = boards.save(board);
         events.publishEvent(new BoardChangedEvent(
@@ -177,7 +178,7 @@ public class BoardService {
      */
     @Transactional
     public void delete(UUID boardId, UUID userId) {
-        Board board = requireBoardAccess(boardId, userId, Role.OWNER);
+        Board board = requireBoardWrite(boardId, userId, Role.OWNER);
         boards.delete(board);
         events.publishEvent(new BoardChangedEvent(
                 boardId, userId, BoardEventType.BOARD_DELETED, new DeletedRef(boardId)));
@@ -195,6 +196,24 @@ public class BoardService {
     public Board requireBoardAccess(UUID boardId, UUID userId, Role required) {
         requireMembership(boardId, userId, required);
         return loadBoard(boardId);
+    }
+
+    /**
+     * The write guard: {@link #requireBoardAccess} plus a row lock on the board, held until the
+     * caller's transaction ends. Every write to a board, its columns or its cards calls this
+     * <b>before</b> reading anything it will write, so writes to one board run one at a time and
+     * each one reads what the previous one committed. Without it, two appends read the same last
+     * rank and write the same new one, and a write built on a stale read puts old values back.
+     *
+     * <p>{@code MANDATORY} because a lock taken outside the caller's transaction would be released
+     * before the caller writes.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Board requireBoardWrite(UUID boardId, UUID userId, Role required) {
+        Board board = boards.findByIdForUpdate(boardId)
+                .orElseThrow(() -> new NotFoundException("Board not found"));
+        requireMembership(boardId, userId, required);
+        return board;
     }
 
     /**

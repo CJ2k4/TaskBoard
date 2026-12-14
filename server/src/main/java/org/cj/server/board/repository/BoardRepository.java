@@ -6,6 +6,10 @@ import java.util.Optional;
 import java.util.UUID;
 
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Query;
+
+import jakarta.persistence.LockModeType;
 
 import org.cj.server.board.entity.Board;
 
@@ -21,4 +25,9 @@ public interface BoardRepository extends JpaRepository<Board, UUID> {
 
     /** The board a shareable invite link resolves to (M6). Empty if the token is unknown/disabled. */
     Optional<Board> findByInviteToken(UUID inviteToken);
+
+    /** The board, row-locked until the transaction ends. Backs {@code BoardService.requireBoardWrite}. */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select b from Board b where b.id = :id")
+    Optional<Board> findByIdForUpdate(UUID id);
 }

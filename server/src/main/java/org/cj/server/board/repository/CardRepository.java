@@ -6,6 +6,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
 
 import org.cj.server.board.entity.Card;
 
@@ -19,6 +20,13 @@ import org.cj.server.board.entity.Card;
  * retention purge, and they say {@code DeletedAtIsNotNull} just as loudly.
  */
 public interface CardRepository extends JpaRepository<Card, UUID> {
+
+    /**
+     * A card's board id, without loading the card. Writers need the board id to take the board
+     * lock, and must not hold a copy of the card read before that lock.
+     */
+    @Query("select c.boardId from Card c where c.id = :id")
+    Optional<UUID> findBoardIdById(UUID id);
 
     /** A column's live cards in display (rank) order. */
     List<Card> findByColumnIdAndDeletedAtIsNullOrderByRankAsc(UUID columnId);
