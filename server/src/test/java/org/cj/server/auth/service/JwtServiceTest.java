@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import java.time.Duration;
 
 import org.junit.jupiter.api.Test;
+import org.springframework.mock.env.MockEnvironment;
 
 import org.cj.server.auth.entity.User;
 
@@ -16,14 +17,15 @@ import io.jsonwebtoken.JwtException;
 /**
  * Unit tests for {@link JwtService}. No Spring context — we construct the service directly
  * with a test secret and explicit token lifetimes, which also lets us mint an already-expired
- * token deterministically (negative TTL) instead of sleeping.
+ * token deterministically (negative TTL) instead of sleeping. A {@link MockEnvironment} stands in
+ * for the active profiles, so the secret guard can be tested both ways without booting Spring.
  */
 class JwtServiceTest {
 
     // Must be >= 32 bytes for HS256.
     private static final String SECRET = "test-secret-that-is-definitely-long-enough-0123456789";
 
-    private final JwtService jwt = new JwtService(SECRET, Duration.ofMinutes(15), Duration.ofDays(7), "");
+    private final JwtService jwt = new JwtService(SECRET, Duration.ofMinutes(15), Duration.ofDays(7), new MockEnvironment());
     private final User user = User.createOAuth("ada@example.com", "Ada", null);
 
     @Test
@@ -59,7 +61,7 @@ class JwtServiceTest {
     void tokenSignedWithADifferentSecretIsRejected() {
         JwtService other = new JwtService(
                 "a-totally-different-secret-key-value-9876543210abcdef",
-                Duration.ofMinutes(15), Duration.ofDays(7), "");
+                Duration.ofMinutes(15), Duration.ofDays(7), new MockEnvironment());
         String foreignToken = other.issueAccessToken(user);
 
         assertThatThrownBy(() -> jwt.parse(foreignToken)).isInstanceOf(JwtException.class);
@@ -68,9 +70,36 @@ class JwtServiceTest {
     @Test
     void expiredTokenIsRejected() {
         // Negative TTL → the token is born already expired.
-        JwtService shortLived = new JwtService(SECRET, Duration.ofSeconds(-10), Duration.ofSeconds(-10), "");
+        JwtService shortLived = new JwtService(SECRET, Duration.ofSeconds(-10), Duration.ofSeconds(-10), new MockEnvironment());
         String token = shortLived.issueAccessToken(user);
 
         assertThatThrownBy(() -> jwt.parse(token)).isInstanceOf(ExpiredJwtException.class);
+    }
+
+    @Test
+    void missingSecretRefusesToBoot() {
+        // application.properties leaves app.jwt.secret empty when JWT_SECRET is unset.
+        assertThatThrownBy(() -> new JwtService("", Duration.ofMinutes(15), Duration.ofDays(7), new MockEnvironment()))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("JWT_SECRET");
+    }
+
+    @Test
+    void devSecretIsRefusedOutsideTheDevProfile() {
+        // No profile at all is exactly the forgot-to-configure deploy — it must fail, not pass.
+        assertThatThrownBy(() -> new JwtService(JwtService.INSECURE_DEFAULT_SECRET,
+                Duration.ofMinutes(15), Duration.ofDays(7), new MockEnvironment()))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("public dev secret");
+    }
+
+    @Test
+    void devSecretIsAllowedInTheDevProfile() {
+        MockEnvironment dev = new MockEnvironment();
+        dev.setActiveProfiles(JwtService.DEV_PROFILE);
+        JwtService devJwt = new JwtService(JwtService.INSECURE_DEFAULT_SECRET,
+                Duration.ofMinutes(15), Duration.ofDays(7), dev);
+
+        assertThat(devJwt.userId(devJwt.parse(devJwt.issueAccessToken(user)))).isEqualTo(user.getId());
     }
 }

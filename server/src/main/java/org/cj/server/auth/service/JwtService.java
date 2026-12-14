@@ -9,6 +9,7 @@ import java.util.UUID;
 import javax.crypto.SecretKey;
 
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Service;
 
 import org.cj.server.auth.dto.TokenPair;
@@ -45,9 +46,12 @@ public class JwtService {
     static final String TYPE_ACCESS = "access";
     static final String TYPE_REFRESH = "refresh";
 
+    /** The only profile allowed to sign with {@link #INSECURE_DEFAULT_SECRET}. */
+    static final String DEV_PROFILE = "dev";
+
     /**
-     * The insecure default from {@code application.properties}. Fine for local dev and tests, but
-     * a fatal misconfiguration in production — anyone with the repo could forge tokens with it.
+     * The throwaway secret from {@code application-dev.properties}. Fine for local dev, but a
+     * fatal misconfiguration anywhere else — anyone with the repo could forge tokens with it.
      */
     static final String INSECURE_DEFAULT_SECRET = "dev-only-insecure-secret-change-me-in-prod-0123456789";
 
@@ -59,14 +63,21 @@ public class JwtService {
             @Value("${app.jwt.secret}") String secret,
             @Value("${app.jwt.access-ttl}") Duration accessTtl,
             @Value("${app.jwt.refresh-ttl}") Duration refreshTtl,
-            @Value("${spring.profiles.active:}") String activeProfiles) {
-        // Refuse to boot in production with the public dev secret still in place. Local dev and
-        // tests run without a "prod" profile, so they keep using the convenient default; a prod
-        // deployment (SPRING_PROFILES_ACTIVE=prod) MUST supply a real JWT_SECRET or fail fast here.
-        if (activeProfiles.contains("prod") && INSECURE_DEFAULT_SECRET.equals(secret)) {
+            Environment environment) {
+        // Fail closed: both checks run unless something *opts in* to the dev secret, rather than
+        // only when something opts in to production. The old guard fired only under a "prod"
+        // profile, so a deploy that forgot SPRING_PROFILES_ACTIVE booted on the public secret.
+        if (secret == null || secret.isBlank()) {
             throw new IllegalStateException(
-                    "app.jwt.secret is the insecure dev default in a prod profile — set JWT_SECRET "
-                            + "to a strong random value (>= 32 bytes).");
+                    "app.jwt.secret is not set — set JWT_SECRET to a strong random value (>= 32 bytes, "
+                            + "e.g. `openssl rand -base64 48`), or run locally with the \"dev\" profile.");
+        }
+        // The dev secret is public, so it's refused outside "dev" even when someone copies it
+        // into JWT_SECRET by hand.
+        if (INSECURE_DEFAULT_SECRET.equals(secret) && !environment.matchesProfiles(DEV_PROFILE)) {
+            throw new IllegalStateException(
+                    "app.jwt.secret is the public dev secret outside the \"dev\" profile — set "
+                            + "JWT_SECRET to a strong random value (>= 32 bytes).");
         }
         // hmacShaKeyFor throws if the secret is shorter than 256 bits (32 bytes) — a
         // built-in guard against a too-weak signing key.
