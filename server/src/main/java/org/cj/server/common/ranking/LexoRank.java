@@ -24,7 +24,7 @@ import java.util.List;
  *
  * <p><b>Rank exhaustion:</b> keys grow one digit at a time when repeatedly inserting in the
  * same spot. If a computed key would exceed {@link #MAX_LENGTH} we throw
- * {@link RankExhaustedException} — the signal for the caller (the move services, M3) to
+ * {@link RankExhaustedException} — the signal for the caller (every append and move) to
  * <em>re-balance</em>: assign the container's items fresh evenly-spaced keys from
  * {@link #spread} and retry the insert once.
  */

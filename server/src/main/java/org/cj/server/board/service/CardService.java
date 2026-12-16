@@ -69,10 +69,7 @@ public class CardService {
             throw new NotFoundException("Column not found");
         }
 
-        String lastRank = cards.findFirstByColumnIdAndDeletedAtIsNullOrderByRankDesc(columnId)
-                .map(Card::getRank)
-                .orElse(null);
-        String rank = LexoRank.between(lastRank, null);
+        String rank = appendRank(columnId);
         // boardId is taken from the column — keeping the denormalized copy correct by construction.
         Card saved = cards.save(Card.create(columnId, boardId, title, description, rank));
         announce(saved, userId, BoardEventType.CARD_CREATED);
@@ -139,10 +136,7 @@ public class CardService {
             throw new ConflictException("Card is not in the bin");
         }
 
-        String lastRank = cards.findFirstByColumnIdAndDeletedAtIsNullOrderByRankDesc(card.getColumnId())
-                .map(Card::getRank)
-                .orElse(null);
-        card.restore(LexoRank.between(lastRank, null));
+        card.restore(appendRank(card.getColumnId()));
         Card saved = cards.save(card);
         announce(saved, userId, BoardEventType.CARD_RESTORED);
         return saved;
@@ -251,6 +245,20 @@ public class CardService {
             }
         }
         throw new IllegalArgumentException(field + " is not a card in the target column");
+    }
+
+    /** A rank after the column's last live card, re-balancing the column if the end is exhausted. */
+    private String appendRank(UUID columnId) {
+        String lastRank = cards.findFirstByColumnIdAndDeletedAtIsNullOrderByRankDesc(columnId)
+                .map(Card::getRank)
+                .orElse(null);
+        try {
+            return LexoRank.between(lastRank, null);
+        } catch (RankExhaustedException ex) {
+            List<Card> siblings = cards.findByColumnIdAndDeletedAtIsNullOrderByRankAsc(columnId);
+            rebalance(siblings);
+            return LexoRank.between(siblings.get(siblings.size() - 1).getRank(), null);
+        }
     }
 
     /** Re-space the whole column: fresh short evenly-spread ranks, same order. */
