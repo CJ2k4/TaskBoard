@@ -52,7 +52,14 @@ public class ColumnService {
         String lastRank = columns.findFirstByBoardIdOrderByRankDesc(boardId)
                 .map(BoardColumn::getRank)
                 .orElse(null);
-        String rank = LexoRank.between(lastRank, null);
+        String rank;
+        try {
+            rank = LexoRank.between(lastRank, null);
+        } catch (RankExhaustedException ex) {
+            List<BoardColumn> siblings = columns.findByBoardIdOrderByRankAsc(boardId);
+            rebalance(siblings);
+            rank = LexoRank.between(siblings.get(siblings.size() - 1).getRank(), null);
+        }
         BoardColumn saved = columns.save(BoardColumn.create(boardId, title, rank));
         announce(saved, userId, BoardEventType.COLUMN_CREATED);
         return saved;
