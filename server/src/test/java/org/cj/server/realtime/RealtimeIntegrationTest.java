@@ -427,6 +427,110 @@ class RealtimeIntegrationTest {
      * session cannot hear a board either way, and the exact reason is deliberately vague on the
      * wire anyway.
      */
+    // --- Re-spacing: when the end of a column runs out of rank room, the server rewrites every
+    // sibling's rank. Viewers must get the new ranks, or they sort later cards against stale ones.
+
+    /** Appends one empty column (or board) holds before its ranks run out. */
+    private static final int APPENDS_BEFORE_EXHAUSTION = 288;
+
+    @Test
+    void appendThatRespacesAColumnBroadcastsItsFinalOrder() throws Exception {
+        TestUser owner = newUser();
+        String boardId = createBoard(owner, "Full");
+        String columnId = createColumn(owner, boardId, "To Do");
+        List<String> order = new ArrayList<>();
+        for (int i = 0; i < APPENDS_BEFORE_EXHAUSTION; i++) {
+            order.add(createCard(owner, columnId, "c" + i));
+        }
+        StompSession session = connect(owner);
+        BlockingQueue<JsonNode> events = subscribe(session, boardId);
+
+        order.add(createCard(owner, columnId, "one more"));
+
+        JsonNode respaced = nextEvent(events);
+        assertThat(respaced.get("type").asText()).isEqualTo("CARDS_RESPACED");
+        // No actor: the person who added the card must apply it too, so nobody skips it as an echo.
+        assertThat(respaced.get("actorId").isNull()).isTrue();
+        assertThat(respaced.get("payload").get("columnId").asText()).isEqualTo(columnId);
+        assertRanksInOrder(respaced.get("payload").get("ranks"), order);
+        JsonNode created = nextEvent(events);
+        assertThat(created.get("type").asText()).isEqualTo("CARD_CREATED");
+        assertThat(created.get("payload").get("rank").asText()).isEqualTo(lastRank(respaced));
+
+        session.disconnect();
+    }
+
+    @Test
+    void moveThatRespacesAColumnBroadcastsItsFinalOrder() throws Exception {
+        TestUser owner = newUser();
+        String boardId = createBoard(owner, "Full");
+        String columnId = createColumn(owner, boardId, "To Do");
+        List<String> order = new ArrayList<>();
+        for (int i = 0; i < APPENDS_BEFORE_EXHAUSTION; i++) {
+            order.add(createCard(owner, columnId, "c" + i));
+        }
+        StompSession session = connect(owner);
+        BlockingQueue<JsonNode> events = subscribe(session, boardId);
+
+        // Move the first card to the end: the end is exhausted, so the move re-spaces the column.
+        String first = order.remove(0);
+        order.add(first);
+        mvc.perform(auth(patch("/api/cards/" + first + "/move"), owner)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"targetColumnId\":\"" + columnId + "\"}"))
+                .andExpect(status().isOk());
+
+        JsonNode respaced = nextEvent(events);
+        assertThat(respaced.get("type").asText()).isEqualTo("CARDS_RESPACED");
+        assertRanksInOrder(respaced.get("payload").get("ranks"), order);
+        JsonNode moved = nextEvent(events);
+        assertThat(moved.get("type").asText()).isEqualTo("CARD_MOVED");
+        assertThat(moved.get("payload").get("rank").asText()).isEqualTo(lastRank(respaced));
+
+        session.disconnect();
+    }
+
+    @Test
+    void columnAppendThatRespacesTheBoardBroadcastsItsFinalOrder() throws Exception {
+        TestUser owner = newUser();
+        String boardId = createBoard(owner, "Wide");
+        List<String> order = new ArrayList<>();
+        for (int i = 0; i < APPENDS_BEFORE_EXHAUSTION; i++) {
+            order.add(createColumn(owner, boardId, "col" + i));
+        }
+        StompSession session = connect(owner);
+        BlockingQueue<JsonNode> events = subscribe(session, boardId);
+
+        order.add(createColumn(owner, boardId, "one more"));
+
+        JsonNode respaced = nextEvent(events);
+        assertThat(respaced.get("type").asText()).isEqualTo("COLUMNS_RESPACED");
+        assertThat(respaced.get("actorId").isNull()).isTrue();
+        assertRanksInOrder(respaced.get("payload").get("ranks"), order);
+        JsonNode created = nextEvent(events);
+        assertThat(created.get("type").asText()).isEqualTo("COLUMN_CREATED");
+        assertThat(created.get("payload").get("rank").asText()).isEqualTo(lastRank(respaced));
+
+        session.disconnect();
+    }
+
+    /** The payload lists every item in {@code expectedIds} order, with strictly increasing ranks. */
+    private void assertRanksInOrder(JsonNode ranks, List<String> expectedIds) {
+        List<String> ids = new ArrayList<>();
+        String previous = "";
+        for (JsonNode entry : ranks) {
+            ids.add(entry.get("id").asText());
+            assertThat(entry.get("rank").asText()).isGreaterThan(previous);
+            previous = entry.get("rank").asText();
+        }
+        assertThat(ids).containsExactlyElementsOf(expectedIds);
+    }
+
+    private String lastRank(JsonNode respaced) {
+        JsonNode ranks = respaced.get("payload").get("ranks");
+        return ranks.get(ranks.size() - 1).get("rank").asText();
+    }
+
     private void assertConnectRefused(String authorizationHeader) {
         assertThatThrownBy(() -> connectWithToken(authorizationHeader))
                 .as("a rejected CONNECT must not produce a session")
