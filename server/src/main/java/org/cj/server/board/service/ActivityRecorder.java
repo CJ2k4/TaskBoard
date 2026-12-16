@@ -28,8 +28,8 @@ import org.cj.server.board.repository.BoardActivityRepository;
  * <p>Not everything is logged. {@code BOARD_DELETED} is skipped — the board (and its cascading
  * activity rows) is on its way out, so recording its own demise is pointless and would fight the
  * cascade. {@code PRESENCE} never reaches here at all: it isn't a {@code BoardChangedEvent}. Rank
- * re-balances are likewise absent, because they never publish an event — the log inherits that
- * silence for free.
+ * re-spacing ({@code CARDS_RESPACED}, {@code COLUMNS_RESPACED}) is skipped too: it is upkeep the
+ * server did, not something a user did, and the move or add that caused it is logged already.
  */
 @Component
 public class ActivityRecorder {
@@ -44,7 +44,7 @@ public class ActivityRecorder {
     public void onBoardChanged(BoardChangedEvent event) {
         String summary = summarize(event.type(), event.payload());
         if (summary == null) {
-            return; // BOARD_DELETED (and, in principle, PRESENCE) are not recorded
+            return; // BOARD_DELETED, re-spacing (and, in principle, PRESENCE) are not recorded
         }
         activities.save(BoardActivity.create(event.boardId(), event.actorId(), event.type(), summary));
     }
@@ -78,7 +78,7 @@ public class ActivityRecorder {
             }
             case MEMBER_REMOVED -> "removed " + who((MembershipResponse) payload);
 
-            case BOARD_DELETED, PRESENCE -> null;
+            case BOARD_DELETED, PRESENCE, CARDS_RESPACED, COLUMNS_RESPACED -> null;
         };
     }
 

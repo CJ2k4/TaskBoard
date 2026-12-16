@@ -28,7 +28,9 @@ export type BoardEventType =
   | "MEMBER_ADDED"
   | "MEMBER_UPDATED"
   | "MEMBER_REMOVED"
-  | "PRESENCE";
+  | "PRESENCE"
+  | "CARDS_RESPACED"
+  | "COLUMNS_RESPACED";
 
 /** The payload of any `*_DELETED` event: just the id of the thing that's now gone. */
 export type DeletedRef = { id: string };
@@ -53,12 +55,21 @@ export type BoardSummary = {
  */
 export type PresenceViewer = { userId: string; name: string };
 
+/**
+ * The payload of `CARDS_RESPACED` (a column's cards, `columnId` set) and `COLUMNS_RESPACED` (the
+ * board's columns, `columnId` null), mirroring the server's `RespacedRanks`. The server ran out of
+ * rank room and rewrote every rank in that container; this lists them all, already including the
+ * card or column whose add or move caused it.
+ */
+export type RespacedRanks = { columnId: string | null; ranks: { id: string; rank: string }[] };
+
 /** One message off `/topic/board/{boardId}`, mirroring the server's `BoardEvent`. */
 export type BoardEvent = {
   type: BoardEventType;
   boardId: string;
-  /** Who made the change. Equal to our own user id when this is the echo of our own write. */
-  actorId: string;
+  /** Who made the change. Equal to our own user id when this is the echo of our own write. Null for
+   *  PRESENCE and the *_RESPACED events, which everyone applies, the actor included. */
+  actorId: string | null;
   at: string;
   payload: unknown;
 };
@@ -161,6 +172,29 @@ export function applyBoardEvent(board: BoardDetail, event: BoardEvent): BoardDet
         name: summary.name,
         description: summary.description,
         updatedAt: summary.updatedAt,
+      };
+    }
+    // Copy the new ranks and re-sort. Without this we'd keep the old long ranks and sort the next
+    // card (which gets a new short rank) far from where the server put it.
+    case "CARDS_RESPACED": {
+      const { columnId, ranks } = event.payload as RespacedRanks;
+      const fresh = new Map(ranks.map((r) => [r.id, r.rank]));
+      return {
+        ...board,
+        columns: board.columns.map((c) =>
+          c.column.id === columnId
+            ? { ...c, cards: c.cards.map((card) => ({ ...card, rank: fresh.get(card.id) ?? card.rank })).sort(byRank) }
+            : c,
+        ),
+      };
+    }
+    case "COLUMNS_RESPACED": {
+      const fresh = new Map((event.payload as RespacedRanks).ranks.map((r) => [r.id, r.rank]));
+      return {
+        ...board,
+        columns: board.columns
+          .map((c) => ({ ...c, column: { ...c.column, rank: fresh.get(c.column.id) ?? c.column.rank } }))
+          .sort((a, b) => byRank(a.column, b.column)),
       };
     }
     default:

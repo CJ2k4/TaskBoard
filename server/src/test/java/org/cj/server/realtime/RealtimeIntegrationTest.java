@@ -15,6 +15,9 @@ import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 
+import jakarta.websocket.ContainerProvider;
+import jakarta.websocket.WebSocketContainer;
+
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -130,7 +133,11 @@ class RealtimeIntegrationTest {
     // ---------------------------------------------------------------- socket plumbing
 
     private WebSocketStompClient stompClient() {
-        WebSocketStompClient client = new WebSocketStompClient(new StandardWebSocketClient());
+        // A browser takes a frame of any size; Tomcat's client buffers 8 KB unless told otherwise,
+        // and a re-spaced column's ranks are larger than that.
+        WebSocketContainer container = ContainerProvider.getWebSocketContainer();
+        container.setDefaultMaxTextMessageBufferSize(256 * 1024);
+        WebSocketStompClient client = new WebSocketStompClient(new StandardWebSocketClient(container));
         // Jackson, and frames are taken as an untyped JsonNode: the assertions then read the
         // JSON a browser would actually receive, field names and all, instead of a Java object
         // that a shared DTO class could quietly keep in agreement with itself.
