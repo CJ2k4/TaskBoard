@@ -422,18 +422,6 @@ class RealtimeIntegrationTest {
         ownerSession.disconnect();
     }
 
-    // ---------------------------------------------------------------- refusal
-
-    /**
-     * A CONNECT the interceptor refuses must not yield a usable session.
-     *
-     * <p>The assertion is on the refusal, not on the server's wording, because the client can't
-     * reliably observe the wording: the server answers with an ERROR frame and closes the
-     * socket, and the close routinely wins the race, so the client sees
-     * {@code ConnectionLostException} instead. That's fine — a caller who cannot obtain a
-     * session cannot hear a board either way, and the exact reason is deliberately vague on the
-     * wire anyway.
-     */
     // --- Re-spacing: when the end of a column runs out of rank room, the server rewrites every
     // sibling's rank. Viewers must get the new ranks, or they sort later cards against stale ones.
 
@@ -538,6 +526,18 @@ class RealtimeIntegrationTest {
         return ranks.get(ranks.size() - 1).get("rank").asText();
     }
 
+    // ---------------------------------------------------------------- refusal
+
+    /**
+     * A CONNECT the interceptor refuses must not yield a usable session.
+     *
+     * <p>The assertion is on the refusal, not on the server's wording, because the client can't
+     * reliably observe the wording: the server answers with an ERROR frame and closes the
+     * socket, and the close routinely wins the race, so the client sees
+     * {@code ConnectionLostException} instead. That's fine — a caller who cannot obtain a
+     * session cannot hear a board either way, and the exact reason is deliberately vague on the
+     * wire anyway.
+     */
     private void assertConnectRefused(String authorizationHeader) {
         assertThatThrownBy(() -> connectWithToken(authorizationHeader))
                 .as("a rejected CONNECT must not produce a session")
