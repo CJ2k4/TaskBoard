@@ -58,6 +58,9 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
     @Override
     public void configureMessageBroker(MessageBrokerRegistry registry) {
         registry.enableSimpleBroker("/topic");
+        // Outbound frames otherwise go through a thread pool, so two events from one write (or
+        // two quick writes) can reach a browser swapped: a small frame overtakes a large one.
+        registry.setPreservePublishOrder(true);
     }
 
     @Override

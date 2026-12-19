@@ -15,6 +15,7 @@ import org.cj.server.board.dto.BoardEventType;
 import org.cj.server.board.dto.CardResponse;
 import org.cj.server.board.dto.DeletedRef;
 import org.cj.server.board.dto.MoveCardRequest;
+import org.cj.server.board.dto.RespacedRanks;
 import org.cj.server.board.entity.BoardColumn;
 import org.cj.server.board.entity.Card;
 import org.cj.server.board.entity.MembershipStatus;
@@ -69,9 +70,12 @@ public class CardService {
             throw new NotFoundException("Column not found");
         }
 
-        String rank = appendRank(columnId);
+        Append append = appendRank(columnId);
         // boardId is taken from the column — keeping the denormalized copy correct by construction.
-        Card saved = cards.save(Card.create(columnId, boardId, title, description, rank));
+        Card saved = cards.save(Card.create(columnId, boardId, title, description, append.rank()));
+        if (append.respaced()) {
+            announceRespaced(boardId, columnId);
+        }
         announce(saved, userId, BoardEventType.CARD_CREATED);
         return saved;
     }
@@ -136,8 +140,12 @@ public class CardService {
             throw new ConflictException("Card is not in the bin");
         }
 
-        card.restore(appendRank(card.getColumnId()));
+        Append append = appendRank(card.getColumnId());
+        card.restore(append.rank());
         Card saved = cards.save(card);
+        if (append.respaced()) {
+            announceRespaced(saved.getBoardId(), saved.getColumnId());
+        }
         announce(saved, userId, BoardEventType.CARD_RESTORED);
         return saved;
     }
@@ -166,7 +174,7 @@ public class CardService {
      * <p>If the gap the card must land in has been subdivided to exhaustion,
      * {@link LexoRank#between} throws and we <b>re-balance</b>: every sibling in the target
      * column gets a fresh short key from {@link LexoRank#spread} (order unchanged), then the
-     * placement is retried once against the roomy new gaps.
+     * placement is retried once against the roomy new gaps, and subscribers get the new ranks.
      */
     @Transactional
     public Card move(UUID cardId, UUID userId, MoveCardRequest req) {
@@ -188,10 +196,12 @@ public class CardService {
 
         Placement placement = resolvePlacement(siblings, req.afterCardId(), req.beforeCardId());
         String rank;
+        boolean respaced = false;
         try {
             rank = LexoRank.between(placement.prev(), placement.next());
         } catch (RankExhaustedException ex) {
             rebalance(siblings);
+            respaced = true;
             // Ranks changed under the placement — resolve again, then retry once.
             placement = resolvePlacement(siblings, req.afterCardId(), req.beforeCardId());
             rank = LexoRank.between(placement.prev(), placement.next());
@@ -199,11 +209,9 @@ public class CardService {
 
         card.moveTo(target.getId(), rank);
         Card saved = cards.save(card);
-        // Only the moved card is announced, even when the re-balance above rewrote every
-        // sibling's rank. Subscribers holding the old ranks still sort into the same order —
-        // spread() re-spaces without reordering — and they never compute placements locally
-        // anyway: a move is intent the server resolves. Broadcasting the re-space would be
-        // churn nobody reads.
+        if (respaced) {
+            announceRespaced(saved.getBoardId(), target.getId());
+        }
         announce(saved, userId, BoardEventType.CARD_MOVED);
         return saved;
     }
@@ -213,6 +221,19 @@ public class CardService {
         events.publishEvent(new BoardChangedEvent(
                 card.getBoardId(), actorId, type, CardResponse.from(card)));
     }
+
+    /**
+     * Tell the board a column's ranks were re-spaced, listing its live cards as they now stand.
+     * Called after the request's own card is saved, so the list already holds its final rank.
+     * No actor: the person who triggered it needs the new ranks as much as anyone.
+     */
+    private void announceRespaced(UUID boardId, UUID columnId) {
+        events.publishEvent(new BoardChangedEvent(boardId, null, BoardEventType.CARDS_RESPACED,
+                RespacedRanks.ofCards(columnId, cards.findByColumnIdAndDeletedAtIsNullOrderByRankAsc(columnId))));
+    }
+
+    /** Where an append lands, and whether finding room re-spaced the column first. */
+    private record Append(String rank, boolean respaced) {}
 
     /** The rank bounds a move must land between; either side may be null (open end). */
     private record Placement(String prev, String next) {}
@@ -248,16 +269,16 @@ public class CardService {
     }
 
     /** A rank after the column's last live card, re-balancing the column if the end is exhausted. */
-    private String appendRank(UUID columnId) {
+    private Append appendRank(UUID columnId) {
         String lastRank = cards.findFirstByColumnIdAndDeletedAtIsNullOrderByRankDesc(columnId)
                 .map(Card::getRank)
                 .orElse(null);
         try {
-            return LexoRank.between(lastRank, null);
+            return new Append(LexoRank.between(lastRank, null), false);
         } catch (RankExhaustedException ex) {
             List<Card> siblings = cards.findByColumnIdAndDeletedAtIsNullOrderByRankAsc(columnId);
             rebalance(siblings);
-            return LexoRank.between(siblings.get(siblings.size() - 1).getRank(), null);
+            return new Append(LexoRank.between(siblings.get(siblings.size() - 1).getRank(), null), true);
         }
     }
 

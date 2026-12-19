@@ -11,6 +11,7 @@ import org.cj.server.board.dto.BoardEventType;
 import org.cj.server.board.dto.ColumnResponse;
 import org.cj.server.board.dto.DeletedRef;
 import org.cj.server.board.dto.MoveColumnRequest;
+import org.cj.server.board.dto.RespacedRanks;
 import org.cj.server.board.entity.BoardColumn;
 import org.cj.server.board.entity.Role;
 import org.cj.server.board.repository.BoardColumnRepository;
@@ -53,14 +54,19 @@ public class ColumnService {
                 .map(BoardColumn::getRank)
                 .orElse(null);
         String rank;
+        boolean respaced = false;
         try {
             rank = LexoRank.between(lastRank, null);
         } catch (RankExhaustedException ex) {
             List<BoardColumn> siblings = columns.findByBoardIdOrderByRankAsc(boardId);
             rebalance(siblings);
+            respaced = true;
             rank = LexoRank.between(siblings.get(siblings.size() - 1).getRank(), null);
         }
         BoardColumn saved = columns.save(BoardColumn.create(boardId, title, rank));
+        if (respaced) {
+            announceRespaced(boardId);
+        }
         announce(saved, userId, BoardEventType.COLUMN_CREATED);
         return saved;
     }
@@ -110,18 +116,32 @@ public class ColumnService {
 
         Placement placement = resolvePlacement(siblings, req.afterColumnId(), req.beforeColumnId());
         String rank;
+        boolean respaced = false;
         try {
             rank = LexoRank.between(placement.prev(), placement.next());
         } catch (RankExhaustedException ex) {
             rebalance(siblings);
+            respaced = true;
             placement = resolvePlacement(siblings, req.afterColumnId(), req.beforeColumnId());
             rank = LexoRank.between(placement.prev(), placement.next());
         }
 
         column.moveTo(rank);
         BoardColumn saved = columns.save(column);
+        if (respaced) {
+            announceRespaced(saved.getBoardId());
+        }
         announce(saved, userId, BoardEventType.COLUMN_MOVED);
         return saved;
+    }
+
+    /**
+     * Tell the board its columns' ranks were re-spaced, listing them as they now stand (the
+     * request's own column included, already at its final rank). No actor: everyone needs it.
+     */
+    private void announceRespaced(UUID boardId) {
+        events.publishEvent(new BoardChangedEvent(boardId, null, BoardEventType.COLUMNS_RESPACED,
+                RespacedRanks.ofColumns(columns.findByBoardIdOrderByRankAsc(boardId))));
     }
 
     /** Tell the board that a column changed; the real-time layer relays it after commit. */

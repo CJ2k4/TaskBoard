@@ -271,9 +271,11 @@ function BoardContent() {
     }
 
     // Any logged change refreshes an open Activity feed — bumped *before* the echo-skip so our
-    // own actions show up in our own feed too (everything but PRESENCE and BOARD_DELETED is logged
-    // server-side). Harmless when the panel is closed: nothing is mounted to refetch.
-    if (event.type !== "BOARD_DELETED") setActivityNonce((n) => n + 1);
+    // own actions show up in our own feed too (everything but PRESENCE, BOARD_DELETED and the
+    // *_RESPACED upkeep is logged server-side). Harmless when the panel is closed.
+    if (event.type !== "BOARD_DELETED" && !event.type.endsWith("_RESPACED")) {
+      setActivityNonce((n) => n + 1);
+    }
 
     // Same idea for an open Bin drawer: a card binned or restored anywhere changes what's in it.
     // Also before the echo-skip, so our own bin/restore refreshes our own drawer.

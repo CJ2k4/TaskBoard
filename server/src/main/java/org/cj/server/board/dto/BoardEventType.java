@@ -22,6 +22,11 @@ package org.cj.server.board.dto;
  *       a persisted domain change: it doesn't flow through {@code BoardChangedEvent}, carries a
  *       {@code null actorId} (it must reach everyone, including whoever just joined/left, so no
  *       one skips it as their own echo), and is never written to the activity log.</li>
+ *   <li>{@code CARDS_RESPACED}, {@code COLUMNS_RESPACED} → {@link RespacedRanks}: an append or a
+ *       move ran out of rank room, so the server rewrote every sibling's rank. Clients must copy
+ *       the new ranks, or they would sort later arrivals against stale ones. Like
+ *       {@code PRESENCE} they carry a {@code null actorId} (the actor's own screen needs them
+ *       too) and are not logged as activity.</li>
  * </ul>
  *
  * <p>It lives in {@code dto} rather than beside the event class in {@code service} so the
@@ -46,5 +51,8 @@ public enum BoardEventType {
     MEMBER_UPDATED,
     MEMBER_REMOVED,
 
-    PRESENCE
+    PRESENCE,
+
+    CARDS_RESPACED,
+    COLUMNS_RESPACED
 }
