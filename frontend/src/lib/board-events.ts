@@ -131,6 +131,27 @@ function upsertColumn(board: BoardDetail, column: Column): BoardDetail {
   return { ...board, columns: columns.sort((a, b) => byRank(a.column, b.column)) };
 }
 
+/** True when what we hold was changed after `incoming` was (moves and edits bump `updatedAt`). */
+const isNewer = (held: { updatedAt: string }, incoming: { updatedAt: string }) =>
+  Date.parse(held.updatedAt) > Date.parse(incoming.updatedAt);
+
+/**
+ * Settle a drag: put `card` where its `columnId` and rank say, either the server's reply to our
+ * move or, on a cancel or failure, the copy we picked up. Skipped if the card is gone (binned
+ * meanwhile) or a live event already showed a later change, such as a teammate's move that
+ * committed after ours. Our reply can arrive after their event, and it must not win.
+ */
+export function settleCard(board: BoardDetail, card: Card): BoardDetail {
+  const held = board.columns.flatMap((c) => c.cards).find((c) => c.id === card.id);
+  return held === undefined || isNewer(held, card) ? board : upsertCard(board, card);
+}
+
+/** {@link settleCard} for a column drag. */
+export function settleColumn(board: BoardDetail, column: Column): BoardDetail {
+  const held = board.columns.find((c) => c.column.id === column.id)?.column;
+  return held === undefined || isNewer(held, column) ? board : upsertColumn(board, column);
+}
+
 /**
  * Fold one event into the board. Pure: same board + event always yields the same result, and
  * the input is never mutated.
