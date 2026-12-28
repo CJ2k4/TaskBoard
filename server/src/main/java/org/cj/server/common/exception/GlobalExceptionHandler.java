@@ -4,6 +4,7 @@ import java.util.List;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.authentication.BadCredentialsException;
@@ -53,6 +54,19 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(ConflictException.class)
     public ResponseEntity<ApiError> handleConflict(ConflictException ex, HttpServletRequest request) {
         return build(HttpStatus.CONFLICT, ex.getMessage(), request);
+    }
+
+    /**
+     * 409 — the database refused a write that broke one of its rules, almost always a unique
+     * key two simultaneous requests both tried to take (an invite link clicked twice). Every
+     * request field is length-checked before it gets here, so it's a conflict, not bad input.
+     * The constraint name stays out of the body: it describes our schema, not the caller's error.
+     * Hibernate already logs it. Logging the URI here would also write invite-link tokens to the log.
+     */
+    @ExceptionHandler(DataIntegrityViolationException.class)
+    public ResponseEntity<ApiError> handleIntegrityViolation(DataIntegrityViolationException ex,
+                                                             HttpServletRequest request) {
+        return build(HttpStatus.CONFLICT, "That clashed with another change. Reload and try again.", request);
     }
 
     /**
