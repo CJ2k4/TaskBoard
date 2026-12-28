@@ -97,6 +97,10 @@ jobs:
       - name: Lint
         run: npm run lint
 
+      # Node's built-in runner, which runs the .ts tests directly: no test framework to install.
+      - name: Unit tests
+        run: npm test
+
       # Placeholder values matching .env.example. Nothing fetches at build time today, but keeping
       # the build independent of real config means it never starts depending on a repo secret.
       - name: Build
