@@ -2,10 +2,13 @@ package org.cj.server.realtime.config;
 
 import java.util.List;
 
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.messaging.simp.config.ChannelRegistration;
 import org.springframework.messaging.simp.config.MessageBrokerRegistry;
+import org.springframework.scheduling.TaskScheduler;
 import org.springframework.web.socket.config.annotation.EnableWebSocketMessageBroker;
 import org.springframework.web.socket.config.annotation.StompEndpointRegistry;
 import org.springframework.web.socket.config.annotation.WebSocketMessageBrokerConfigurer;
@@ -44,9 +47,13 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
     private List<String> allowedOrigins;
 
     private final StompAuthChannelInterceptor authInterceptor;
+    private final TaskScheduler brokerScheduler;
 
-    public WebSocketConfig(StompAuthChannelInterceptor authInterceptor) {
+    // The scheduler is the one this configuration itself defines, hence @Lazy.
+    public WebSocketConfig(StompAuthChannelInterceptor authInterceptor,
+                           @Lazy @Qualifier("messageBrokerTaskScheduler") TaskScheduler brokerScheduler) {
         this.authInterceptor = authInterceptor;
+        this.brokerScheduler = brokerScheduler;
     }
 
     @Override
@@ -57,7 +64,11 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
 
     @Override
     public void configureMessageBroker(MessageBrokerRegistry registry) {
-        registry.enableSimpleBroker("/topic");
+        // Heartbeats both ways every 10 s. A browser that vanishes without closing its socket
+        // (lid shut, network gone) is dropped after three missed beats, and leaves presence.
+        registry.enableSimpleBroker("/topic")
+                .setHeartbeatValue(new long[] {10_000, 10_000})
+                .setTaskScheduler(brokerScheduler);
         // Outbound frames otherwise go through a thread pool, so two events from one write (or
         // two quick writes) can reach a browser swapped: a small frame overtakes a large one.
         registry.setPreservePublishOrder(true);
