@@ -2,11 +2,15 @@ package org.cj.server.common.exception;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.hamcrest.Matchers.not;
+import static org.hamcrest.Matchers.containsString;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
@@ -80,6 +84,14 @@ class GlobalExceptionHandlerTest {
                 .andExpect(jsonPath("$.message").value("Internal server error"));
     }
 
+    @Test
+    void integrityViolationBecomes409WithoutTheConstraintName() throws Exception {
+        mockMvc.perform(get("/boom/duplicate"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.status").value(409))
+                .andExpect(content().string(not(containsString("uq_membership_board_user"))));
+    }
+
     /** A controller whose only job is to throw, one route per handled exception type. */
     @RestController
     static class ThrowingController {
@@ -97,6 +109,12 @@ class GlobalExceptionHandlerTest {
         @GetMapping("/boom/kaboom")
         void kaboom() {
             throw new RuntimeException("secret internal detail");
+        }
+
+        @GetMapping("/boom/duplicate")
+        void duplicate() {
+            throw new DataIntegrityViolationException(
+                    "duplicate key value violates unique constraint \"uq_membership_board_user\"");
         }
 
         @PostMapping("/boom/validate")

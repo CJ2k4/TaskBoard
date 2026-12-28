@@ -116,6 +116,24 @@ class ConcurrencyIntegrationTest extends IntegrationTest {
         }
     }
 
+    @Test
+    void aDoubleClickedInviteLinkNeverAnswers500() throws Exception {
+        String owner = newUserToken();
+        String boardId = createBoard(owner);
+        MockHttpServletResponse link = mvc.perform(
+                json(post("/api/boards/" + boardId + "/invite-link"), owner, "{\"role\":\"EDITOR\"}"))
+                .andReturn().getResponse();
+        String token = om.readTree(link.getContentAsString()).get("token").asText();
+
+        for (int round = 0; round < ROUNDS; round++) {
+            String joiner = newUserToken();
+            List<MockHttpServletResponse> results = race(3, i -> auth(post("/api/invite-links/" + token + "/accept"), joiner));
+
+            List<Integer> statuses = results.stream().map(MockHttpServletResponse::getStatus).toList();
+            assertThat(statuses).as("round %d", round).allMatch(s -> s == 200 || s == 409).contains(200);
+        }
+    }
+
     // --- harness ---
 
     private interface Request {
