@@ -61,6 +61,13 @@ type ApiErrorBody = {
  * so callers only deal with success values plus one error type. A total network failure
  * (backend down) also becomes an `ApiError` with status 0 — never an unhandled rejection.
  */
+/**
+ * A random id for this browser tab, sent with every request. The server copies it onto the board
+ * event the request causes, so this tab can skip its own echo while the same user's other tabs
+ * still apply it. Not a secret: the skip also requires the event's actorId to be ours.
+ */
+export const TAB_ID = Math.random().toString(36).slice(2) + Date.now().toString(36);
+
 export async function apiFetch<T>(path: string, options: RequestInit = {}): Promise<T> {
   if (!API_URL) {
     throw new ApiError(0, "NEXT_PUBLIC_API_URL is not set");
@@ -70,7 +77,7 @@ export async function apiFetch<T>(path: string, options: RequestInit = {}): Prom
   try {
     res = await fetch(`${API_URL}${path}`, {
       ...options,
-      headers: { "Content-Type": "application/json", ...options.headers },
+      headers: { "Content-Type": "application/json", "X-Client-Id": TAB_ID, ...options.headers },
     });
   } catch {
     // DNS failure, connection refused, CORS rejection, etc. — no HTTP status exists.

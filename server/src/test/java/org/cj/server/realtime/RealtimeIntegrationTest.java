@@ -590,6 +590,7 @@ class RealtimeIntegrationTest {
         BlockingQueue<JsonNode> events = subscribe(session, boardId);
 
         race(50, i -> auth(post("/api/columns/" + columnId + "/cards"), owner)
+                .header("X-Client-Id", "tab-" + i)
                 .contentType(MediaType.APPLICATION_JSON).content("{\"title\":\"c" + i + "\"}"));
 
         List<Long> seqs = new ArrayList<>();
@@ -607,6 +608,10 @@ class RealtimeIntegrationTest {
                 .andReturn().getResponse().getContentAsString());
         assertThat(snapshot.get("seq").asLong()).isEqualTo(first + 49);
 
+        // Each event names the tab that made it, so only that tab skips it as its own echo.
+        assertThat(live.values()).allSatisfy(e -> assertThat(e.get("clientId").asText())
+                .isEqualTo("tab-" + e.get("payload").get("title").asText().substring(1)));
+
         // A client that missed them all gets the same 50 events back from the log, field for field
         // (only the timestamp differs: live events are stamped when sent, stored ones when saved).
         JsonNode replay = json(mvc.perform(auth(get("/api/boards/" + boardId + "/events")
@@ -615,7 +620,7 @@ class RealtimeIntegrationTest {
         assertThat(replay).hasSize(50);
         for (JsonNode stored : replay) {
             JsonNode sent = live.get(stored.get("seq").asLong());
-            for (String field : List.of("type", "boardId", "seq", "actorId", "payload")) {
+            for (String field : List.of("type", "boardId", "seq", "actorId", "clientId", "payload")) {
                 assertThat(stored.get(field)).as(field).isEqualTo(sent.get(field));
             }
         }

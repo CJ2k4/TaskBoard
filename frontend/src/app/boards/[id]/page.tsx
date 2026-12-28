@@ -27,7 +27,7 @@ import {
   sortableKeyboardCoordinates,
 } from "@dnd-kit/sortable";
 
-import { ApiError } from "@/lib/api";
+import { ApiError, TAB_ID } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
 import {
   createCard,
@@ -190,6 +190,18 @@ function BoardContent() {
     }
   }, [authFetch, id]);
 
+  // The live feed's fallback when the events it missed are no longer kept: fetch the board again
+  // without the loading screen, so the open socket and any open modal stay put.
+  const reloadQuietly = useCallback(async () => {
+    try {
+      const next = await getBoard(authFetch, id);
+      setBoard(next);
+      return next.seq;
+    } catch {
+      return null;
+    }
+  }, [authFetch, id]);
+
   // Initial load. The fetch is inlined rather than calling `load()` so nothing sets state
   // synchronously in the effect body; `status` already starts as "loading". `load` stays for the
   // imperative paths — the retry button and the realtime `onResync`, where flipping back to
@@ -264,11 +276,11 @@ function BoardContent() {
       setBinNonce((n) => n + 1);
     }
 
-    // Our own change, echoed back. We already applied it optimistically and reconciled to the
-    // server's rank; re-applying would fight an in-flight drag. (The server broadcasts to the
-    // actor too, precisely so we can recognize and skip it here.) This also means an owner never
-    // processes the echo of their own rename/delete/member-management — the optimistic paths stand.
-    if (event.actorId === user?.id) return;
+    // This tab's own change, echoed back. We already applied it optimistically and reconciled to
+    // the server's rank; re-applying a late echo could undo a newer change. Our other tabs don't
+    // match `clientId`, so they apply it. `actorId` is checked too because every member can see
+    // tab ids; only the server sets `actorId`, so nobody can make us skip their change.
+    if (event.actorId === user?.id && event.clientId === TAB_ID) return;
 
     // --- board- and member-level events (Pass B): identity- or navigation-dependent ---
 
@@ -311,9 +323,10 @@ function BoardContent() {
 
   const connection: ConnectionState = useBoardEvents({
     boardId: id,
+    seq: board?.seq ?? 0,
     enabled: status === "ready",
     onEvent: handleBoardEvent,
-    onResync: load,
+    onReload: reloadQuietly,
   });
 
   // --- local state helpers (keep the nested board in sync with server responses) ---

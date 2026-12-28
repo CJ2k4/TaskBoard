@@ -10,6 +10,8 @@
  * Sharing/membership calls live next door in `members.ts`.
  */
 
+import type { BoardEvent } from "@/lib/board-events";
+
 /** A function that performs an authenticated API call. Matches `useAuth().authFetch`. */
 export type AuthFetch = <T>(path: string, init?: RequestInit) => Promise<T>;
 
@@ -100,6 +102,13 @@ export const getBoard = (authFetch: AuthFetch, id: string) =>
  * Edit a board's name and description together (the server PATCH is a full edit of the board's
  * own fields, so both are always sent — pass the current value for whichever you aren't changing).
  */
+/**
+ * The board's events numbered above `after`, oldest first: what a screen missed. Rejects with a
+ * 410 `ApiError` when they're no longer all kept; reload the board then.
+ */
+export const getBoardEvents = (authFetch: AuthFetch, id: string, after: number) =>
+  authFetch<BoardEvent[]>(`/api/boards/${id}/events?after=${after}`);
+
 export const updateBoard = (
   authFetch: AuthFetch,
   id: string,
