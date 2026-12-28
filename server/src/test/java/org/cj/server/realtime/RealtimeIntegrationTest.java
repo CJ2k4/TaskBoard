@@ -3,17 +3,24 @@ package org.cj.server.realtime;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.lang.reflect.Type;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.LongStream;
 
 import jakarta.websocket.ContainerProvider;
 import jakarta.websocket.WebSocketContainer;
@@ -25,6 +32,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.http.MediaType;
 import org.springframework.messaging.converter.MappingJackson2MessageConverter;
+import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.messaging.simp.stomp.StompFrameHandler;
 import org.springframework.messaging.simp.stomp.StompHeaders;
 import org.springframework.messaging.simp.stomp.StompSession;
@@ -562,6 +570,92 @@ class RealtimeIntegrationTest {
     private String lastRank(JsonNode respaced) {
         JsonNode ranks = respaced.get("payload").get("ranks");
         return ranks.get(ranks.size() - 1).get("rank").asText();
+    }
+
+    // ---------------------------------------------------------------- sequence numbers
+
+    /**
+     * Every board event carries the board's next sequence number, so a client can tell when it
+     * missed one. Fifty creates released together must still be numbered without a gap or a
+     * repeat, and the board snapshot must report the last number.
+     */
+    @Test
+    void parallelWritesAreNumberedWithoutGapsAndTheSnapshotCarriesTheLast() throws Exception {
+        TestUser owner = newUser();
+        String boardId = createBoard(owner, "Seq");
+        String columnId = createColumn(owner, boardId, "Todo");
+        StompSession session = connect(owner);
+        BlockingQueue<JsonNode> events = subscribe(session, boardId);
+
+        race(50, i -> auth(post("/api/columns/" + columnId + "/cards"), owner)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"title\":\"c" + i + "\"}"));
+
+        List<Long> seqs = new ArrayList<>();
+        for (int i = 0; i < 50; i++) {
+            seqs.add(nextEvent(events).get("seq").asLong());
+        }
+        long first = Collections.min(seqs);
+        assertThat(seqs).containsExactlyInAnyOrderElementsOf(
+                LongStream.range(first, first + 50).boxed().toList());
+
+        JsonNode snapshot = json(mvc.perform(auth(get("/api/boards/" + boardId), owner))
+                .andReturn().getResponse().getContentAsString());
+        assertThat(snapshot.get("seq").asLong()).isEqualTo(first + 49);
+
+        session.disconnect();
+    }
+
+    /** A write that rolls back must not use up a number: the next event follows on directly. */
+    @Test
+    void aRolledBackWriteLeavesNoGap() throws Exception {
+        TestUser owner = newUser();
+        TestUser joiner = newUser();
+        String boardId = createBoard(owner, "Seq");
+        String token = json(mvc.perform(auth(post("/api/boards/" + boardId + "/invite-link"), owner)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"role\":\"EDITOR\"}"))
+                .andReturn().getResponse().getContentAsString()).get("token").asText();
+        StompSession session = connect(owner);
+        BlockingQueue<JsonNode> events = subscribe(session, boardId);
+
+        // Three simultaneous accepts: one adds the member; the others lose on the unique key.
+        race(3, i -> auth(post("/api/invite-links/" + token + "/accept"), joiner));
+        createColumn(owner, boardId, "After");
+
+        JsonNode added = nextEvent(events);
+        JsonNode column = nextEvent(events);
+        assertThat(added.get("type").asText()).isEqualTo("MEMBER_ADDED");
+        assertThat(column.get("type").asText()).isEqualTo("COLUMN_CREATED");
+        assertThat(column.get("seq").asLong()).isEqualTo(added.get("seq").asLong() + 1);
+
+        session.disconnect();
+    }
+
+    private interface Request {
+        MockHttpServletRequestBuilder build(int i) throws Exception;
+    }
+
+    /** Run {@code n} requests on {@code n} threads, released together, and return their responses. */
+    private List<MockHttpServletResponse> race(int n, Request request) throws Exception {
+        ExecutorService pool = Executors.newFixedThreadPool(n);
+        try {
+            CountDownLatch go = new CountDownLatch(1);
+            List<Future<MockHttpServletResponse>> futures = new ArrayList<>();
+            for (int i = 0; i < n; i++) {
+                MockHttpServletRequestBuilder builder = request.build(i);
+                futures.add(pool.submit(() -> {
+                    go.await();
+                    return mvc.perform(builder).andReturn().getResponse();
+                }));
+            }
+            go.countDown();
+            List<MockHttpServletResponse> responses = new ArrayList<>();
+            for (Future<MockHttpServletResponse> f : futures) {
+                responses.add(f.get(30, TimeUnit.SECONDS));
+            }
+            return responses;
+        } finally {
+            pool.shutdownNow();
+        }
     }
 
     // ---------------------------------------------------------------- refusal
