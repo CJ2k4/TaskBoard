@@ -11,7 +11,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import java.lang.reflect.Type;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CountDownLatch;
@@ -591,8 +593,11 @@ class RealtimeIntegrationTest {
                 .contentType(MediaType.APPLICATION_JSON).content("{\"title\":\"c" + i + "\"}"));
 
         List<Long> seqs = new ArrayList<>();
+        Map<Long, JsonNode> live = new HashMap<>();
         for (int i = 0; i < 50; i++) {
-            seqs.add(nextEvent(events).get("seq").asLong());
+            JsonNode event = nextEvent(events);
+            seqs.add(event.get("seq").asLong());
+            live.put(event.get("seq").asLong(), event);
         }
         long first = Collections.min(seqs);
         assertThat(seqs).containsExactlyInAnyOrderElementsOf(
@@ -601,6 +606,19 @@ class RealtimeIntegrationTest {
         JsonNode snapshot = json(mvc.perform(auth(get("/api/boards/" + boardId), owner))
                 .andReturn().getResponse().getContentAsString());
         assertThat(snapshot.get("seq").asLong()).isEqualTo(first + 49);
+
+        // A client that missed them all gets the same 50 events back from the log, field for field
+        // (only the timestamp differs: live events are stamped when sent, stored ones when saved).
+        JsonNode replay = json(mvc.perform(auth(get("/api/boards/" + boardId + "/events")
+                        .param("after", String.valueOf(first - 1)), owner))
+                .andReturn().getResponse().getContentAsString());
+        assertThat(replay).hasSize(50);
+        for (JsonNode stored : replay) {
+            JsonNode sent = live.get(stored.get("seq").asLong());
+            for (String field : List.of("type", "boardId", "seq", "actorId", "payload")) {
+                assertThat(stored.get(field)).as(field).isEqualTo(sent.get(field));
+            }
+        }
 
         session.disconnect();
     }

@@ -45,6 +45,10 @@ public class Board {
     private Instant updatedAt;
 
     /** The current shareable invite link's token (M6), or null when no link is active. */
+    /** The board's last event number. Written only by {@code BoardRepository.nextEventSeq}. */
+    @Column(name = "event_seq", insertable = false, updatable = false)
+    private long eventSeq;
+
     @Column(name = "invite_token")
     private UUID inviteToken;
 
@@ -112,6 +116,10 @@ public class Board {
 
     public Instant getCreatedAt() {
         return createdAt;
+    }
+
+    public long getEventSeq() {
+        return eventSeq;
     }
 
     public Instant getUpdatedAt() {

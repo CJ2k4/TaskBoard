@@ -3,7 +3,6 @@ package org.cj.server.board.service;
 import java.util.List;
 import java.util.UUID;
 
-import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -36,10 +35,10 @@ public class ColumnService {
     private final BoardColumnRepository columns;
     private final CardRepository cards;
     private final BoardService boardService;
-    private final ApplicationEventPublisher events;
+    private final BoardEvents events;
 
     public ColumnService(BoardColumnRepository columns, CardRepository cards, BoardService boardService,
-                         ApplicationEventPublisher events) {
+                         BoardEvents events) {
         this.columns = columns;
         this.cards = cards;
         this.boardService = boardService;
@@ -96,8 +95,8 @@ public class ColumnService {
                     "Column still has cards in the bin; restore them or wait for them to expire");
         }
         columns.delete(column);
-        events.publishEvent(new BoardChangedEvent(
-                column.getBoardId(), userId, BoardEventType.COLUMN_DELETED, new DeletedRef(column.getId())));
+        events.publish(
+                column.getBoardId(), userId, BoardEventType.COLUMN_DELETED, new DeletedRef(column.getId()));
     }
 
     /**
@@ -140,14 +139,14 @@ public class ColumnService {
      * request's own column included, already at its final rank). No actor: everyone needs it.
      */
     private void announceRespaced(UUID boardId) {
-        events.publishEvent(new BoardChangedEvent(boardId, null, BoardEventType.COLUMNS_RESPACED,
-                RespacedRanks.ofColumns(columns.findByBoardIdOrderByRankAsc(boardId))));
+        events.publish(boardId, null, BoardEventType.COLUMNS_RESPACED,
+                RespacedRanks.ofColumns(columns.findByBoardIdOrderByRankAsc(boardId)));
     }
 
     /** Tell the board that a column changed; the real-time layer relays it after commit. */
     private void announce(BoardColumn column, UUID actorId, BoardEventType type) {
-        events.publishEvent(new BoardChangedEvent(
-                column.getBoardId(), actorId, type, ColumnResponse.from(column)));
+        events.publish(
+                column.getBoardId(), actorId, type, ColumnResponse.from(column));
     }
 
     /** The rank bounds a move must land between; either side may be null (open end). */

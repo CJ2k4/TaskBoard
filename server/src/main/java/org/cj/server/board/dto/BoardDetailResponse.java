@@ -26,6 +26,7 @@ public record BoardDetailResponse(
         Role myRole,
         Instant createdAt,
         Instant updatedAt,
+        long seq,
         List<ColumnWithCards> columns) {
 
     /** One column together with its ordered cards. */
@@ -57,6 +58,7 @@ public record BoardDetailResponse(
                 myRole,
                 board.getCreatedAt(),
                 board.getUpdatedAt(),
+                board.getEventSeq(),
                 nested);
     }
 }

@@ -13,6 +13,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -21,6 +22,7 @@ import org.cj.server.board.dto.BoardDetailResponse;
 import org.cj.server.board.dto.BoardOverviewResponse;
 import org.cj.server.board.dto.BoardResponse;
 import org.cj.server.board.dto.CreateBoardRequest;
+import org.cj.server.board.dto.StoredBoardEvent;
 import org.cj.server.board.dto.UpdateBoardRequest;
 import org.cj.server.board.entity.Role;
 import org.cj.server.board.service.BoardService;
@@ -64,6 +66,16 @@ public class BoardController {
     @GetMapping("/{id}")
     public BoardDetailResponse get(@PathVariable UUID id, @AuthenticationPrincipal AuthPrincipal me) {
         return boardService.getDetail(id, me.userId());
+    }
+
+    /**
+     * The board's events numbered above {@code after}, oldest first, for a client that missed
+     * some. 410 when they are no longer all kept: the client should reload the board instead.
+     */
+    @GetMapping("/{id}/events")
+    public List<StoredBoardEvent> events(@PathVariable UUID id, @RequestParam long after,
+                                         @AuthenticationPrincipal AuthPrincipal me) {
+        return boardService.eventsAfter(id, me.userId(), after);
     }
 
     @PatchMapping("/{id}")

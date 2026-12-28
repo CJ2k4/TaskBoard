@@ -26,6 +26,14 @@ public interface BoardRepository extends JpaRepository<Board, UUID> {
     /** The board a shareable invite link resolves to (M6). Empty if the token is unknown/disabled. */
     Optional<Board> findByInviteToken(UUID inviteToken);
 
+    /**
+     * Take the board's next event number. The UPDATE row-locks the board until the transaction
+     * ends, so numbers are handed out in commit order; a rollback undoes it, leaving no gap.
+     */
+    @Query(value = "UPDATE board SET event_seq = event_seq + 1 WHERE id = :id RETURNING event_seq",
+           nativeQuery = true)
+    Long nextEventSeq(UUID id);
+
     /** The board, row-locked until the transaction ends. Backs {@code BoardService.requireBoardWrite}. */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select b from Board b where b.id = :id")

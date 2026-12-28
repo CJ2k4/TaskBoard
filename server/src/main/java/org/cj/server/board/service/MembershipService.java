@@ -8,7 +8,6 @@ import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
-import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -44,11 +43,11 @@ public class MembershipService {
     private final BoardRepository boards;
     private final UserRepository users;
     private final BoardService boardService;
-    private final ApplicationEventPublisher events;
+    private final BoardEvents events;
 
     public MembershipService(BoardMembershipRepository memberships, BoardRepository boards,
                              UserRepository users, BoardService boardService,
-                             ApplicationEventPublisher events) {
+                             BoardEvents events) {
         this.memberships = memberships;
         this.boards = boards;
         this.users = users;
@@ -214,7 +213,7 @@ public class MembershipService {
      * can announce and return in one line without losing sight of what it returns.
      */
     private MembershipResponse announce(MembershipResponse membership, UUID actorId, BoardEventType type) {
-        events.publishEvent(new BoardChangedEvent(membership.boardId(), actorId, type, membership));
+        events.publish(membership.boardId(), actorId, type, membership);
         return membership;
     }
 

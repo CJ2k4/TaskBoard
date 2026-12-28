@@ -9,6 +9,7 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
+import org.cj.server.board.repository.BoardEventRepository;
 import org.cj.server.board.repository.CardRepository;
 
 /**
@@ -33,12 +34,17 @@ public class BinPurgeJob {
     /** How long a binned card stays restorable. */
     public static final Duration RETENTION = Duration.ofDays(2);
 
+    /** How long a board event stays replayable. A client away longer reloads the board. */
+    public static final Duration EVENT_RETENTION = Duration.ofDays(7);
+
     private static final Logger log = LoggerFactory.getLogger(BinPurgeJob.class);
 
     private final CardRepository cards;
+    private final BoardEventRepository boardEvents;
 
-    public BinPurgeJob(CardRepository cards) {
+    public BinPurgeJob(CardRepository cards, BoardEventRepository boardEvents) {
         this.cards = cards;
+        this.boardEvents = boardEvents;
     }
 
     /**
@@ -57,5 +63,6 @@ public class BinPurgeJob {
         if (purged > 0) {
             log.info("Bin purge: permanently deleted {} card(s) binned before {}", purged, cutoff);
         }
+        boardEvents.deleteOlderThan(Instant.now().minus(EVENT_RETENTION));
     }
 }
