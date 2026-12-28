@@ -204,8 +204,7 @@ function BoardContent() {
 
   // Initial load. The fetch is inlined rather than calling `load()` so nothing sets state
   // synchronously in the effect body; `status` already starts as "loading". `load` stays for the
-  // imperative paths — the retry button and the realtime `onResync`, where flipping back to
-  // "loading" is wanted.
+  // retry button, where flipping back to "loading" is wanted.
   useEffect(() => {
     let cancelled = false;
     getBoard(authFetch, id)
