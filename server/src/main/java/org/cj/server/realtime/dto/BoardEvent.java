@@ -13,11 +13,13 @@ import org.cj.server.board.service.BoardChangedEvent;
  * <p>It mirrors {@link BoardChangedEvent} rather than reusing it because the two answer to
  * different masters: the domain event is internal and free to change with the services, while
  * this one is a contract with the browser. The {@code at} stamp is added here, at broadcast
- * time.
+ * time. {@code seq} is the board's event number (see {@code BoardEvents}); null for PRESENCE,
+ * which is live state rather than a change, and for BOARD_DELETED.
  */
 public record BoardEvent(
         BoardEventType type,
         UUID boardId,
+        Long seq,
         UUID actorId,
         Instant at,
         Object payload) {
@@ -26,6 +28,7 @@ public record BoardEvent(
         return new BoardEvent(
                 event.type(),
                 event.boardId(),
+                event.seq(),
                 event.actorId(),
                 Instant.now(),
                 event.payload());

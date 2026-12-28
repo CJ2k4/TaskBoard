@@ -7,8 +7,8 @@ import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
-import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -19,6 +19,7 @@ import org.cj.server.board.dto.BoardEventType;
 import org.cj.server.board.dto.BoardOverviewResponse;
 import org.cj.server.board.dto.BoardSummary;
 import org.cj.server.board.dto.DeletedRef;
+import org.cj.server.board.dto.StoredBoardEvent;
 import org.cj.server.board.entity.Board;
 import org.cj.server.board.entity.BoardColumn;
 import org.cj.server.board.entity.BoardMembership;
@@ -26,10 +27,12 @@ import org.cj.server.board.entity.Card;
 import org.cj.server.board.entity.MembershipStatus;
 import org.cj.server.board.entity.Role;
 import org.cj.server.board.repository.BoardColumnRepository;
+import org.cj.server.board.repository.BoardEventRepository;
 import org.cj.server.board.repository.BoardMembershipRepository;
 import org.cj.server.board.repository.BoardRepository;
 import org.cj.server.board.repository.CardRepository;
 import org.cj.server.common.exception.ForbiddenException;
+import org.cj.server.common.exception.GoneException;
 import org.cj.server.common.exception.NotFoundException;
 
 /**
@@ -55,22 +58,28 @@ import org.cj.server.common.exception.NotFoundException;
 @Service
 public class BoardService {
 
+    /** Past this many missed events, reloading the board is cheaper than replaying them. */
+    static final int REPLAY_LIMIT = 500;
+
     private final BoardRepository boards;
     private final BoardMembershipRepository memberships;
     private final BoardColumnRepository columns;
     private final CardRepository cards;
     private final UserRepository users;
-    private final ApplicationEventPublisher events;
+    private final BoardEvents events;
+    private final BoardEventRepository eventLog;
 
     public BoardService(BoardRepository boards, BoardMembershipRepository memberships,
                         BoardColumnRepository columns, CardRepository cards,
-                        UserRepository users, ApplicationEventPublisher events) {
+                        UserRepository users, BoardEvents events,
+                        BoardEventRepository eventLog) {
         this.boards = boards;
         this.memberships = memberships;
         this.columns = columns;
         this.cards = cards;
         this.users = users;
         this.events = events;
+        this.eventLog = eventLog;
     }
 
     /**
@@ -144,14 +153,40 @@ public class BoardService {
      *
      * <p>The caller's role rides along in the response so the client knows whether to render
      * the board editable (it's already loaded here; asking for it again would be a wasted query).
+     *
+     * <p>REPEATABLE READ makes every query here read one snapshot, so {@code seq} is exactly the
+     * last event already reflected in the columns and cards: a client applies only later ones.
      */
-    @Transactional(readOnly = true)
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public BoardDetailResponse getDetail(UUID boardId, UUID userId) {
         BoardMembership membership = requireMembership(boardId, userId, Role.VIEWER);
         Board board = loadBoard(boardId);
         List<BoardColumn> boardColumns = columns.findByBoardIdOrderByRankAsc(boardId);
         List<Card> boardCards = cards.findByBoardIdAndDeletedAtIsNullOrderByRankAsc(boardId);
         return BoardDetailResponse.of(board, boardColumns, boardCards, membership.getRole());
+    }
+
+    /**
+     * The events a client missed: every one numbered above {@code after}, oldest first. Throws
+     * {@link GoneException} when that range is no longer complete (older than the log keeps, more
+     * than {@link #REPLAY_LIMIT}, or ahead of the board), since a partial replay would leave the
+     * client wrong without knowing it. Reloading the board is the answer then.
+     */
+    @Transactional(readOnly = true)
+    public List<StoredBoardEvent> eventsAfter(UUID boardId, UUID userId, long after) {
+        requireMembership(boardId, userId, Role.VIEWER);
+        if (after < 0) {
+            throw new IllegalArgumentException("after must be 0 or more");
+        }
+        long last = loadBoard(boardId).getEventSeq();
+        List<StoredBoardEvent> missed = eventLog.after(boardId, after, REPLAY_LIMIT + 1);
+        boolean incomplete = after > last
+                || missed.size() > REPLAY_LIMIT
+                || (missed.isEmpty() ? after < last : missed.get(0).seq() != after + 1);
+        if (incomplete) {
+            throw new GoneException("Those changes are no longer kept. Reload the board.");
+        }
+        return missed;
     }
 
     /**
@@ -164,8 +199,8 @@ public class BoardService {
         Board board = requireBoardWrite(boardId, userId, Role.OWNER);
         board.edit(name, description);
         Board saved = boards.save(board);
-        events.publishEvent(new BoardChangedEvent(
-                boardId, userId, BoardEventType.BOARD_UPDATED, BoardSummary.from(saved)));
+        events.publish(
+                boardId, userId, BoardEventType.BOARD_UPDATED, BoardSummary.from(saved));
         return saved;
     }
 
@@ -180,8 +215,8 @@ public class BoardService {
     public void delete(UUID boardId, UUID userId) {
         Board board = requireBoardWrite(boardId, userId, Role.OWNER);
         boards.delete(board);
-        events.publishEvent(new BoardChangedEvent(
-                boardId, userId, BoardEventType.BOARD_DELETED, new DeletedRef(boardId)));
+        events.publish(
+                boardId, userId, BoardEventType.BOARD_DELETED, new DeletedRef(boardId));
     }
 
     /**

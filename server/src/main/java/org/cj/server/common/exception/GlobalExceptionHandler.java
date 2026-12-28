@@ -112,6 +112,15 @@ public class GlobalExceptionHandler {
     }
 
     /**
+     * 410 — the caller asked for something that is no longer kept (board events past the replay
+     * window). The client's answer is to reload, so this is expected and not logged.
+     */
+    @ExceptionHandler(GoneException.class)
+    public ResponseEntity<ApiError> handleGone(GoneException ex, HttpServletRequest request) {
+        return build(HttpStatus.GONE, ex.getMessage(), request);
+    }
+
+    /**
      * 400 — a caller passed something the service considers illegal (e.g. a bad argument
      * a DTO annotation couldn't express). Also client-caused, so no error-level logging.
      */

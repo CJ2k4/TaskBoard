@@ -6,7 +6,6 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
-import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -47,11 +46,11 @@ public class CardService {
     private final BoardColumnRepository columns;
     private final BoardMembershipRepository memberships;
     private final BoardService boardService;
-    private final ApplicationEventPublisher events;
+    private final BoardEvents events;
 
     public CardService(CardRepository cards, BoardColumnRepository columns,
                        BoardMembershipRepository memberships, BoardService boardService,
-                       ApplicationEventPublisher events) {
+                       BoardEvents events) {
         this.cards = cards;
         this.columns = columns;
         this.memberships = memberships;
@@ -118,8 +117,8 @@ public class CardService {
         Card card = requireCardOnBoard(cardId, userId, Role.EDITOR);
         card.moveToBin(userId);
         cards.save(card);
-        events.publishEvent(new BoardChangedEvent(
-                card.getBoardId(), userId, BoardEventType.CARD_DELETED, new DeletedRef(card.getId())));
+        events.publish(
+                card.getBoardId(), userId, BoardEventType.CARD_DELETED, new DeletedRef(card.getId()));
     }
 
     /**
@@ -218,8 +217,8 @@ public class CardService {
 
     /** Tell the board that a card changed; the real-time layer relays it after commit. */
     private void announce(Card card, UUID actorId, BoardEventType type) {
-        events.publishEvent(new BoardChangedEvent(
-                card.getBoardId(), actorId, type, CardResponse.from(card)));
+        events.publish(
+                card.getBoardId(), actorId, type, CardResponse.from(card));
     }
 
     /**
@@ -228,8 +227,8 @@ public class CardService {
      * No actor: the person who triggered it needs the new ranks as much as anyone.
      */
     private void announceRespaced(UUID boardId, UUID columnId) {
-        events.publishEvent(new BoardChangedEvent(boardId, null, BoardEventType.CARDS_RESPACED,
-                RespacedRanks.ofCards(columnId, cards.findByColumnIdAndDeletedAtIsNullOrderByRankAsc(columnId))));
+        events.publish(boardId, null, BoardEventType.CARDS_RESPACED,
+                RespacedRanks.ofCards(columnId, cards.findByColumnIdAndDeletedAtIsNullOrderByRankAsc(columnId)));
     }
 
     /** Where an append lands, and whether finding room re-spaced the column first. */

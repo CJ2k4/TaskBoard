@@ -16,6 +16,8 @@ import org.cj.server.board.dto.BoardEventType;
  *
  * @param boardId whose topic the event belongs on — always the board, even for a card event,
  *                because the board is the unit of subscription
+ * @param seq     the board's event number, one higher than its previous event's; null only for
+ *                {@code BOARD_DELETED} (see {@link BoardEvents})
  * @param actorId the user who made the change. Broadcast back to everyone including them, so
  *                a client that already applied the change optimistically can recognize its own
  *                echo and skip re-applying it
@@ -24,5 +26,5 @@ import org.cj.server.board.dto.BoardEventType;
  *                deletions. Typed as {@code Object} because one event class carries every
  *                shape; {@code type} is the discriminator that makes it safe to read
  */
-public record BoardChangedEvent(UUID boardId, UUID actorId, BoardEventType type, Object payload) {
+public record BoardChangedEvent(UUID boardId, Long seq, UUID actorId, BoardEventType type, Object payload) {
 }

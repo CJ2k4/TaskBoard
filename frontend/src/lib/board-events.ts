@@ -67,6 +67,9 @@ export type RespacedRanks = { columnId: string | null; ranks: { id: string; rank
 export type BoardEvent = {
   type: BoardEventType;
   boardId: string;
+  /** The board's event number, one higher than the previous event's. Null for PRESENCE and
+   *  BOARD_DELETED. A jump means an event was missed. */
+  seq: number | null;
   /** Who made the change. Equal to our own user id when this is the echo of our own write. Null for
    *  PRESENCE and the *_RESPACED events, which everyone applies, the actor included. */
   actorId: string | null;

@@ -77,7 +77,11 @@ export type Card = {
 export type ColumnWithCards = { column: Column; cards: Card[] };
 
 /** The whole board in one payload — board fields plus nested columns/cards, all rank-ordered. */
-export type BoardDetail = Board & { columns: ColumnWithCards[] };
+export type BoardDetail = Board & {
+  /** The last event already reflected here; apply only live events with a higher `seq`. */
+  seq: number;
+  columns: ColumnWithCards[];
+};
 
 const json = (body: unknown): RequestInit => ({ body: JSON.stringify(body) });
 
