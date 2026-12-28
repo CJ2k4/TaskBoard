@@ -60,6 +60,8 @@ import { ActivityPanel } from "@/components/board/activity-panel";
 import { BinPanel } from "@/components/board/bin-panel";
 import {
   applyBoardEvent,
+  settleCard,
+  settleColumn,
   upsertCard,
   type BoardEvent,
   type PresenceViewer,
@@ -123,27 +125,6 @@ function withColumnCards(board: BoardDetail, columnId: string, cards: Card[]): B
     ...board,
     columns: board.columns.map((c) =>
       c.column.id === columnId ? { ...c, cards } : c,
-    ),
-  };
-}
-
-/** Replace a card (matched by id) wherever it currently lives — used to reconcile a move. */
-function replaceCard(board: BoardDetail, updated: Card): BoardDetail {
-  return {
-    ...board,
-    columns: board.columns.map((c) => ({
-      ...c,
-      cards: c.cards.map((card) => (card.id === updated.id ? updated : card)),
-    })),
-  };
-}
-
-/** Replace a column's metadata (matched by id), keeping its cards — used to reconcile a move. */
-function replaceColumn(board: BoardDetail, updated: Column): BoardDetail {
-  return {
-    ...board,
-    columns: board.columns.map((c) =>
-      c.column.id === updated.id ? { ...c, column: updated } : c,
     ),
   };
 }
@@ -456,12 +437,16 @@ function BoardContent() {
 
   // --- drag-and-drop (cards and columns) ---
 
-  // Whichever item is being dragged (drawn in the DragOverlay), and a snapshot to roll back to if
-  // the server rejects the move. Because every board update is immutable, the snapshot's arrays
-  // stay intact even as we optimistically replace them.
+  // Whichever item is being dragged (drawn in the DragOverlay), and how to undo the drag if it is
+  // cancelled or the server rejects it: put back only the item as it was picked up. Restoring the
+  // whole board instead would also throw away every live event that arrived during the drag.
   const [activeCard, setActiveCard] = useState<Card | null>(null);
   const [activeColumn, setActiveColumn] = useState<Column | null>(null);
-  const snapshotRef = useRef<BoardDetail | null>(null);
+  const undoDragRef = useRef<((board: BoardDetail) => BoardDetail) | null>(null);
+  const undoDrag = () => {
+    const undo = undoDragRef.current;
+    if (undo) setBoard((prev) => (prev === null ? prev : undo(prev)));
+  };
   // Where the dragged card sat when the drag began. Since `handleDragOver` relocates the card as
   // you drag, the board at drop time no longer says where it came from — so "did this actually
   // move?" has to be asked of this, not of current state.
@@ -497,18 +482,20 @@ function BoardContent() {
     // Every sortable is already `disabled` for a viewer; this is the belt to that pair of
     // braces, since a sensor we add later shouldn't be able to start a move behind our back.
     if (board === null || !canEdit) return;
-    snapshotRef.current = board;
     const activeId = String(event.active.id);
     if (event.active.data.current?.type === "column") {
-      const found = board.columns.find((c) => c.column.id === activeId);
-      setActiveColumn(found?.column ?? null);
+      const found = board.columns.find((c) => c.column.id === activeId)?.column;
+      undoDragRef.current = found ? (b) => settleColumn(b, found) : null;
+      setActiveColumn(found ?? null);
       return;
     }
     const columnId = columnIdOfCard(board, activeId);
     const cards = columnId ? cardsOf(board, columnId) : [];
     const index = cards.findIndex((c) => c.id === activeId);
-    dragOriginRef.current = columnId !== null && index !== -1 ? { columnId, index } : null;
-    setActiveCard(index === -1 ? null : cards[index]);
+    const picked = index === -1 ? null : cards[index];
+    dragOriginRef.current = columnId !== null && picked ? { columnId, index } : null;
+    undoDragRef.current = picked ? (b) => settleCard(b, picked) : null;
+    setActiveCard(picked);
   }
 
   /**
@@ -555,10 +542,8 @@ function BoardContent() {
     if (board === null || !canEdit) return;
     if (event.over === null) {
       // Dropped on nothing. For a card, `handleDragOver` may already have relocated it locally —
-      // put the board back rather than leaving a move nobody asked for (and the server never saw).
-      if (event.active.data.current?.type !== "column" && snapshotRef.current) {
-        setBoard(snapshotRef.current);
-      }
+      // put it back rather than leaving a move nobody asked for (and the server never saw).
+      undoDrag();
       return;
     }
     if (event.active.data.current?.type === "column") {
@@ -644,10 +629,10 @@ function BoardContent() {
 
     try {
       const saved = await moveCard(authFetch, cardId, body);
-      // Reconcile: order already matches; adopt the server's canonical rank/columnId/updatedAt.
-      setBoard((prev) => (prev === null ? prev : replaceCard(prev, saved)));
+      // Reconcile to the server's column and rank, unless a teammate's later move already arrived.
+      setBoard((prev) => (prev === null ? prev : settleCard(prev, saved)));
     } catch {
-      if (snapshotRef.current) setBoard(snapshotRef.current);
+      undoDrag();
       setMoveError("Couldn't move that card. Put it back — try again.");
     }
   }
@@ -677,9 +662,9 @@ function BoardContent() {
 
     try {
       const saved = await moveColumn(authFetch, columnId, body);
-      setBoard((prev) => (prev === null ? prev : replaceColumn(prev, saved)));
+      setBoard((prev) => (prev === null ? prev : settleColumn(prev, saved)));
     } catch {
-      if (snapshotRef.current) setBoard(snapshotRef.current);
+      undoDrag();
       setMoveError("Couldn't move that column. Put it back — try again.");
     }
   }
@@ -820,7 +805,7 @@ function BoardContent() {
           setActiveCard(null);
           setActiveColumn(null);
           // A cancelled card drag has to undo whatever `handleDragOver` did on the way.
-          if (snapshotRef.current) setBoard(snapshotRef.current);
+          undoDrag();
         }}
       >
 
