@@ -16,7 +16,7 @@
  */
 
 import { useEffect, useRef, useState } from "react";
-import { Client } from "@stomp/stompjs";
+import { Client, TickerStrategy } from "@stomp/stompjs";
 
 import { useAuth } from "@/lib/auth-context";
 import type { BoardEvent } from "@/lib/board-events";
@@ -69,6 +69,9 @@ export function useBoardEvents({
     const client = new Client({
       brokerURL: BROKER_URL,
       reconnectDelay: 3000,
+      // stompjs beats every 10 s by default and the server drops a client after three misses.
+      // Chrome slows a hidden tab's timers to about once a minute; a Worker's timers keep pace.
+      heartbeatStrategy: TickerStrategy.Worker,
       beforeConnect: () => {
         const token = getTokenRef.current();
         client.connectHeaders = token ? { Authorization: `Bearer ${token}` } : {};

@@ -31,8 +31,11 @@ import org.springframework.messaging.simp.stomp.StompSession;
 import org.springframework.messaging.simp.stomp.StompSessionHandlerAdapter;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.springframework.web.socket.TextMessage;
 import org.springframework.web.socket.WebSocketHttpHeaders;
+import org.springframework.web.socket.WebSocketSession;
 import org.springframework.web.socket.client.standard.StandardWebSocketClient;
+import org.springframework.web.socket.handler.TextWebSocketHandler;
 import org.springframework.web.socket.messaging.WebSocketStompClient;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -213,7 +216,11 @@ class RealtimeIntegrationTest {
 
     /** The next PRESENCE event, skipping any domain frames. */
     private JsonNode nextPresence(BlockingQueue<JsonNode> queue) throws Exception {
-        long deadline = System.currentTimeMillis() + EXPECT_TIMEOUT_MS;
+        return nextPresence(queue, EXPECT_TIMEOUT_MS);
+    }
+
+    private JsonNode nextPresence(BlockingQueue<JsonNode> queue, long timeoutMs) throws Exception {
+        long deadline = System.currentTimeMillis() + timeoutMs;
         for (;;) {
             long remaining = deadline - System.currentTimeMillis();
             JsonNode event = remaining > 0 ? queue.poll(remaining, TimeUnit.MILLISECONDS) : null;
@@ -418,6 +425,37 @@ class RealtimeIntegrationTest {
         // The editor closes the board: the owner sees them drop out.
         editorSession.disconnect();
         assertThat(viewerIds(nextPresence(ownerEvents))).containsExactly(owner.id());
+
+        ownerSession.disconnect();
+    }
+
+    /**
+     * A browser that vanishes without closing its socket (laptop lid shut, network gone) never
+     * says goodbye, so only heartbeats can tell. This client asks for them on CONNECT, as the
+     * frontend does, then sends nothing more. The server must drop it after three missed beats.
+     */
+    @Test
+    void aViewerWhoseConnectionGoesSilentDropsOutOfPresence() throws Exception {
+        TestUser owner = newUser();
+        TestUser editor = newUser();
+        String boardId = createBoard(owner, "Live");
+        invite(owner, boardId, editor, "EDITOR");
+
+        StompSession ownerSession = connect(owner);
+        BlockingQueue<JsonNode> ownerEvents = subscribe(ownerSession, boardId);
+        assertThat(viewerIds(nextPresence(ownerEvents))).containsExactly(owner.id());
+
+        WebSocketSession silent = new StandardWebSocketClient()
+                .execute(new TextWebSocketHandler(), "ws://localhost:" + port + "/ws")
+                .get(5, TimeUnit.SECONDS);
+        silent.sendMessage(new TextMessage("CONNECT\naccept-version:1.2\nheart-beat:10000,10000\n"
+                + "Authorization:Bearer " + editor.token() + "\n\n\0"));
+        silent.sendMessage(new TextMessage("SUBSCRIBE\nid:0\ndestination:/topic/board/" + boardId + "\n\n\0"));
+        assertThat(viewerIds(nextPresence(ownerEvents)))
+                .containsExactlyInAnyOrder(owner.id(), editor.id());
+
+        // Three missed 10 s beats, checked on a 10 s tick: gone between 30 and 40 s.
+        assertThat(viewerIds(nextPresence(ownerEvents, 45_000))).containsExactly(owner.id());
 
         ownerSession.disconnect();
     }
