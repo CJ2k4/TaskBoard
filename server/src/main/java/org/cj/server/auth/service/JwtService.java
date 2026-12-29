@@ -12,7 +12,6 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Service;
 
-import org.cj.server.auth.dto.TokenPair;
 import org.cj.server.auth.entity.User;
 
 import io.jsonwebtoken.Claims;
@@ -26,12 +25,10 @@ import io.jsonwebtoken.security.Keys;
  * we can verify that signature, we trust a token without storing any session — that's what
  * makes auth <b>stateless</b>.
  *
- * <p>Two token kinds, distinguished by a {@code type} claim:
- * <ul>
- *   <li><b>access</b> — short-lived (~15 min), sent on every API request.</li>
- *   <li><b>refresh</b> — long-lived (~7 days), used only to mint new access tokens, so a
- *       stolen access token is useless quickly while the user still stays logged in.</li>
- * </ul>
+ * <p>Only <b>access</b> tokens are JWTs: short-lived (~15 min), sent on every API request. The
+ * long-lived refresh token is a random string kept in the database ({@link RefreshTokenService}),
+ * because a JWT can't be taken back. Access tokens carry {@code type=access}; anything else
+ * signed with this key (refresh JWTs issued before that change) is not an access token.
  *
  * <p>We sign with HMAC-SHA, a symmetric scheme: the same secret signs and verifies. Fine
  * here because only our backend does both. jjwt auto-selects the strongest variant the key
@@ -41,10 +38,9 @@ import io.jsonwebtoken.security.Keys;
 @Service
 public class JwtService {
 
-    /** Claim name marking a token as "access" or "refresh". */
+    /** Claim name marking a token as "access". */
     static final String CLAIM_TYPE = "type";
     static final String TYPE_ACCESS = "access";
-    static final String TYPE_REFRESH = "refresh";
 
     /** The only profile allowed to sign with {@link #INSECURE_DEFAULT_SECRET}. */
     static final String DEV_PROFILE = "dev";
@@ -57,12 +53,10 @@ public class JwtService {
 
     private final SecretKey key;
     private final Duration accessTtl;
-    private final Duration refreshTtl;
 
     public JwtService(
             @Value("${app.jwt.secret}") String secret,
             @Value("${app.jwt.access-ttl}") Duration accessTtl,
-            @Value("${app.jwt.refresh-ttl}") Duration refreshTtl,
             Environment environment) {
         // Fail closed: both checks run unless something *opts in* to the dev secret, rather than
         // only when something opts in to production. The old guard fired only under a "prod"
@@ -83,12 +77,6 @@ public class JwtService {
         // built-in guard against a too-weak signing key.
         this.key = Keys.hmacShaKeyFor(secret.getBytes(StandardCharsets.UTF_8));
         this.accessTtl = accessTtl;
-        this.refreshTtl = refreshTtl;
-    }
-
-    /** Convenience: mint both tokens for a user at once. */
-    public TokenPair issueTokens(User user) {
-        return new TokenPair(issueAccessToken(user), issueRefreshToken(user));
     }
 
     /** Access token — subject is the user id, plus email/name for convenience. */
@@ -97,11 +85,6 @@ public class JwtService {
                 .claim("email", user.getEmail())
                 .claim("name", user.getName())
                 .compact();
-    }
-
-    /** Refresh token — minimal: just identifies the user and its type. */
-    public String issueRefreshToken(User user) {
-        return baseToken(user, TYPE_REFRESH, refreshTtl).compact();
     }
 
     /**
@@ -123,9 +106,9 @@ public class JwtService {
         return UUID.fromString(claims.getSubject());
     }
 
-    /** True if the verified token is a refresh token (vs an access token). */
-    public boolean isRefresh(Claims claims) {
-        return TYPE_REFRESH.equals(claims.get(CLAIM_TYPE, String.class));
+    /** True if the verified token is an access token, the only kind that authenticates a call. */
+    public boolean isAccess(Claims claims) {
+        return TYPE_ACCESS.equals(claims.get(CLAIM_TYPE, String.class));
     }
 
     private io.jsonwebtoken.JwtBuilder baseToken(User user, String type, Duration ttl) {

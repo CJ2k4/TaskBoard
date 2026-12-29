@@ -106,8 +106,8 @@ public class StompAuthChannelInterceptor implements ChannelInterceptor {
             // intelligence for anyone probing.
             throw new StompSecurityException("Invalid access token");
         }
-        // A refresh token buys new access tokens and nothing else — least of all a live feed.
-        if (jwt.isRefresh(claims)) {
+        // Only an access token opens a live feed.
+        if (!jwt.isAccess(claims)) {
             throw new StompSecurityException("Invalid access token");
         }
 

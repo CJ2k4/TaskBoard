@@ -106,7 +106,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [applySession],
   );
 
-  const logout = useCallback(() => clearSession(), [clearSession]);
+  // Sign out here at once; ending the session on the server is best effort, so a network
+  // failure still leaves this device signed out.
+  const logout = useCallback(() => {
+    const stored = localStorage.getItem(REFRESH_KEY);
+    if (stored) authApi.logout(stored).catch(() => {});
+    clearSession();
+  }, [clearSession]);
 
   const getAccessToken = useCallback(() => accessTokenRef.current, []);
 

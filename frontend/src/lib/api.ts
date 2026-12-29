@@ -121,6 +121,13 @@ export const authApi = {
       body: JSON.stringify({ refreshToken }),
     }),
 
+  /** End the session this refresh token belongs to (204 whether or not the server knew it). */
+  logout: (refreshToken: string) =>
+    apiFetch<void>("/api/auth/logout", {
+      method: "POST",
+      body: JSON.stringify({ refreshToken }),
+    }),
+
   me: (accessToken: string) =>
     apiFetch<User>("/api/me", {
       headers: { Authorization: `Bearer ${accessToken}` },

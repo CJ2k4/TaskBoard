@@ -1,8 +1,7 @@
 package org.cj.server.auth.dto;
 
 /**
- * A freshly minted access + refresh token pair, returned by the JWT service on
- * register/login/refresh.
+ * A freshly minted access + refresh token pair, returned on sign-in and refresh.
  *
  * <p>Why this lives in {@code dto} rather than nested inside {@code JwtService}: it used to
  * be {@code JwtService.Tokens}, which forced {@link AuthResponse} — a DTO — to import a
