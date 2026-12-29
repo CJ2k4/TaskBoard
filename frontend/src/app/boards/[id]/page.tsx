@@ -45,6 +45,7 @@ import {
   type Card,
   type Column,
   type MoveCardBody,
+  type MoveConflict,
   type MoveColumnBody,
 } from "@/lib/boards";
 import type { CardChanges } from "@/lib/card-edit";
@@ -433,6 +434,12 @@ function BoardContent() {
   // move?" has to be asked of this, not of current state.
   const dragOriginRef = useRef<{ columnId: string; index: number } | null>(null);
   const [moveError, setMoveError] = useState<string | null>(null);
+  // Someone moved the card first. The card already shows where they put it; this offers to move
+  // it where the user dropped it anyway.
+  const [moveConflict, setMoveConflict] = useState<{
+    conflict: MoveConflict;
+    body: MoveCardBody;
+  } | null>(null);
 
   // For cards, a click and a drag start the same way; the distance constraint means a plain click
   // (no movement) still falls through to the card's onClick (open modal), and only real dragging
@@ -598,21 +605,31 @@ function BoardContent() {
 
     setBoard(next);
 
-    // Express the move as intent (never a rank): anchor to the card now above, else below, else
-    // append. "after" wins server-side, so prefer the above-neighbour.
-    const above = finalCards[finalIndex - 1];
-    const below = finalCards[finalIndex + 1];
-    const body: MoveCardBody = above
-      ? { targetColumnId: toColumnId, afterCardId: above.id }
-      : below
-        ? { targetColumnId: toColumnId, beforeCardId: below.id }
-        : { targetColumnId: toColumnId };
+    // Express the move as intent (never a rank): after the card now above, else before the one
+    // below (the server skips either if it has left the column), else append. `fromColumnId` lets
+    // the server refuse the move if someone else moved the card out of it first.
+    const body: MoveCardBody = {
+      targetColumnId: toColumnId,
+      afterCardId: finalCards[finalIndex - 1]?.id,
+      beforeCardId: finalCards[finalIndex + 1]?.id,
+      fromColumnId: origin?.columnId,
+    };
+    await sendMove(cardId, body);
+  }
 
+  async function sendMove(cardId: string, body: MoveCardBody) {
+    setMoveConflict(null);
     try {
       const saved = await moveCard(authFetch, cardId, body);
       // Reconcile to the server's column and rank, unless a teammate's later move already arrived.
       setBoard((prev) => (prev === null ? prev : settleCard(prev, saved)));
-    } catch {
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 409 && err.current) {
+        const conflict = err.current as MoveConflict;
+        setBoard((prev) => (prev === null ? prev : settleCard(prev, conflict.card)));
+        setMoveConflict({ conflict, body });
+        return;
+      }
       undoDrag();
       setMoveError("Couldn't move that card. Put it back — try again.");
     }
@@ -754,6 +771,41 @@ function BoardContent() {
         canEdit={isOwner}
         onSave={handleUpdateDescription}
       />
+      {moveConflict && (
+        <div
+          role="alert"
+          className="animate-pop-in mb-4 flex items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-sm text-amber-800 shadow-[var(--shadow-sm)]"
+        >
+          <span className="flex items-center gap-2">
+            <span aria-hidden>⚠</span>
+            {(assignableMembers.find((m) => m.userId === moveConflict.conflict.movedBy)?.name ??
+              "Someone") +
+              ` moved “${moveConflict.conflict.card.title}” to ` +
+              (board.columns.find((c) => c.column.id === moveConflict.conflict.card.columnId)
+                ?.column.title ?? "another column") +
+              "."}
+          </span>
+          <span className="flex items-center gap-1">
+            <button
+              onClick={() =>
+                void sendMove(moveConflict.conflict.card.id, {
+                  ...moveConflict.body,
+                  fromColumnId: moveConflict.conflict.card.columnId,
+                })
+              }
+              className="press rounded-lg px-2 py-1 font-semibold hover:bg-amber-100"
+            >
+              Move anyway
+            </button>
+            <button
+              onClick={() => setMoveConflict(null)}
+              className="press rounded-lg px-2 py-1 font-semibold hover:bg-amber-100"
+            >
+              Dismiss
+            </button>
+          </span>
+        </div>
+      )}
       {moveError && (
         <div
           role="alert"

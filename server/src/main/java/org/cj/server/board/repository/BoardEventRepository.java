@@ -50,6 +50,17 @@ public class BoardEventRepository {
                 .list();
     }
 
+    /** Who caused the board's latest event of {@code type} about {@code cardId}, if it's still kept. */
+    public UUID lastActor(UUID boardId, BoardEventType type, UUID cardId) {
+        return jdbc.sql("""
+                SELECT actor_id FROM board_event
+                WHERE board_id = ? AND type = ? AND payload->>'id' = ? ORDER BY seq DESC LIMIT 1""")
+                .params(boardId, type.name(), cardId.toString())
+                .query(UUID.class)
+                .optional()
+                .orElse(null);
+    }
+
     public int deleteOlderThan(Instant cutoff) {
         return jdbc.sql("DELETE FROM board_event WHERE created_at < ?")
                 .param(Timestamp.from(cutoff))

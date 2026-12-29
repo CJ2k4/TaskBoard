@@ -16,6 +16,7 @@ import org.cj.server.board.dto.BoardEventType;
 import org.cj.server.board.dto.CardResponse;
 import org.cj.server.board.dto.DeletedRef;
 import org.cj.server.board.dto.FieldChange;
+import org.cj.server.board.dto.MoveConflict;
 import org.cj.server.board.dto.MoveCardRequest;
 import org.cj.server.board.dto.RespacedRanks;
 import org.cj.server.board.entity.BoardColumn;
@@ -23,10 +24,11 @@ import org.cj.server.board.entity.Card;
 import org.cj.server.board.entity.MembershipStatus;
 import org.cj.server.board.entity.Role;
 import org.cj.server.board.repository.BoardColumnRepository;
+import org.cj.server.board.repository.BoardEventRepository;
 import org.cj.server.board.repository.BoardMembershipRepository;
 import org.cj.server.board.repository.CardRepository;
 import org.cj.server.common.exception.ConflictException;
-import org.cj.server.common.exception.FieldConflictException;
+import org.cj.server.common.exception.StaleWriteException;
 import org.cj.server.common.exception.NotFoundException;
 import org.cj.server.common.ranking.LexoRank;
 import org.cj.server.common.ranking.RankExhaustedException;
@@ -51,15 +53,17 @@ public class CardService {
     private final BoardMembershipRepository memberships;
     private final BoardService boardService;
     private final BoardEvents events;
+    private final BoardEventRepository eventLog;
 
     public CardService(CardRepository cards, BoardColumnRepository columns,
                        BoardMembershipRepository memberships, BoardService boardService,
-                       BoardEvents events) {
+                       BoardEvents events, BoardEventRepository eventLog) {
         this.cards = cards;
         this.columns = columns;
         this.memberships = memberships;
         this.boardService = boardService;
         this.events = events;
+        this.eventLog = eventLog;
     }
 
     /** Append a card to the end of a column on a board the caller can edit. */
@@ -105,7 +109,7 @@ public class CardService {
             values.put(field, to);
         }
         if (conflict) {
-            throw new FieldConflictException("Someone else changed this card", CardResponse.from(card));
+            throw new StaleWriteException("Someone else changed this card", CardResponse.from(card));
         }
         card.edit(values, userId);
         Card saved = cards.save(card);
@@ -231,6 +235,11 @@ public class CardService {
     @Transactional
     public Card move(UUID cardId, UUID userId, MoveCardRequest req) {
         Card card = requireCardOnBoard(cardId, userId, Role.EDITOR);
+        if (req.fromColumnId() != null && !req.fromColumnId().equals(card.getColumnId())) {
+            UUID movedBy = eventLog.lastActor(card.getBoardId(), BoardEventType.CARD_MOVED, cardId);
+            throw new StaleWriteException("Someone else moved this card",
+                    new MoveConflict(CardResponse.from(card), movedBy));
+        }
 
         BoardColumn target = columns.findById(req.targetColumnId())
                 .orElseThrow(() -> new NotFoundException("Column not found"));
@@ -292,32 +301,32 @@ public class CardService {
 
     /**
      * Turn "(after X | before X | at the end)" into concrete prev/next rank bounds using the
-     * server's sibling order. A named neighbour that isn't actually in the target column is a
-     * client error (400) — likely a stale or malformed request.
+     * server's sibling order. A neighbour that isn't in the target column (it moved away since the
+     * client looked) is skipped: after, then before, then the end.
      */
     private Placement resolvePlacement(List<Card> siblings, UUID afterId, UUID beforeId) {
-        if (afterId != null) {
-            int i = indexOf(siblings, afterId, "afterCardId");
-            String next = i + 1 < siblings.size() ? siblings.get(i + 1).getRank() : null;
-            return new Placement(siblings.get(i).getRank(), next);
+        int after = indexOf(siblings, afterId);
+        if (after != -1) {
+            String next = after + 1 < siblings.size() ? siblings.get(after + 1).getRank() : null;
+            return new Placement(siblings.get(after).getRank(), next);
         }
-        if (beforeId != null) {
-            int i = indexOf(siblings, beforeId, "beforeCardId");
-            String prev = i > 0 ? siblings.get(i - 1).getRank() : null;
-            return new Placement(prev, siblings.get(i).getRank());
+        int before = indexOf(siblings, beforeId);
+        if (before != -1) {
+            String prev = before > 0 ? siblings.get(before - 1).getRank() : null;
+            return new Placement(prev, siblings.get(before).getRank());
         }
         // No anchor: append to the end.
         String last = siblings.isEmpty() ? null : siblings.get(siblings.size() - 1).getRank();
         return new Placement(last, null);
     }
 
-    private int indexOf(List<Card> siblings, UUID id, String field) {
+    private static int indexOf(List<Card> siblings, UUID id) {
         for (int i = 0; i < siblings.size(); i++) {
             if (siblings.get(i).getId().equals(id)) {
                 return i;
             }
         }
-        throw new IllegalArgumentException(field + " is not a card in the target column");
+        return -1;
     }
 
     /** A rank after the column's last live card, re-balancing the column if the end is exhausted. */

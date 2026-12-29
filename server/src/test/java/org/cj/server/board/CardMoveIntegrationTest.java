@@ -12,6 +12,7 @@ import java.util.UUID;
 
 import org.cj.server.board.entity.Card;
 import org.cj.server.board.repository.CardRepository;
+import org.cj.server.auth.entity.User;
 import org.cj.server.support.IntegrationTest;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -148,16 +149,47 @@ class CardMoveIntegrationTest extends IntegrationTest {
     // --- validation & authorization ---
 
     @Test
-    void neighbourInADifferentColumnIs400() throws Exception {
+    void aNeighbourThatLeftTheColumnFallsBackToTheOtherThenTheEnd() throws Exception {
         String token = newUserToken();
         String boardId = createBoard(token);
         String todo = createColumn(token, boardId, "To do");
         String done = createColumn(token, boardId, "Done");
         String a = createCard(token, todo, "A");
+        createCard(token, todo, "B");
+        String c = createCard(token, todo, "C");
         String x = createCard(token, done, "X");
 
-        // Anchor X lives in Done, but the target is To do — stale/invalid intent.
-        moveCard(token, a, "{\"targetColumnId\":\"" + todo + "\",\"afterCardId\":\"" + x + "\"}", 400);
+        // The screen showed X above C's drop spot, but X has since gone to Done: use "before A".
+        moveCard(token, c, "{\"targetColumnId\":\"" + todo + "\",\"afterCardId\":\"" + x
+                + "\",\"beforeCardId\":\"" + a + "\"}", 200);
+        assertThat(columnOrder(token, boardId, todo)).containsExactly("C", "A", "B");
+
+        // Neither anchor is in To do any more: append.
+        moveCard(token, c, "{\"targetColumnId\":\"" + todo + "\",\"afterCardId\":\"" + x + "\"}", 200);
+        assertThat(columnOrder(token, boardId, todo)).containsExactly("A", "B", "C");
+    }
+
+    @Test
+    void aMoveFromAColumnTheCardHasLeftIsAConflictNamingWhoMovedIt() throws Exception {
+        User mover = createUser();
+        String token = tokenFor(mover);
+        String boardId = createBoard(token);
+        String todo = createColumn(token, boardId, "To do");
+        String doing = createColumn(token, boardId, "Doing");
+        String done = createColumn(token, boardId, "Done");
+        String a = createCard(token, todo, "A");
+
+        moveCard(token, a, "{\"targetColumnId\":\"" + doing + "\",\"fromColumnId\":\"" + todo + "\"}", 200);
+        // A second screen still shows A in To do and drags it to Done.
+        JsonNode conflict = moveCard(token, a,
+                "{\"targetColumnId\":\"" + done + "\",\"fromColumnId\":\"" + todo + "\"}", 409);
+        assertThat(conflict.at("/current/card/columnId").asText()).isEqualTo(doing);
+        assertThat(conflict.at("/current/movedBy").asText()).isEqualTo(mover.getId().toString());
+        assertThat(columnOrder(token, boardId, doing)).containsExactly("A");
+
+        // "Move anyway" starts from where the card is now.
+        moveCard(token, a, "{\"targetColumnId\":\"" + done + "\",\"fromColumnId\":\"" + doing + "\"}", 200);
+        assertThat(columnOrder(token, boardId, done)).containsExactly("A");
     }
 
     @Test

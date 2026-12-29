@@ -179,14 +179,22 @@ export const deleteCard = (authFetch: AuthFetch, id: string) =>
 /**
  * A card move expressed as *intent*, mirroring the backend's `MoveCardRequest`. The card goes
  * into `targetColumnId` (possibly its current one); `afterCardId` wins if both anchors are set,
- * and neither anchor means "append to the end". The client never computes a rank — the server
- * resolves the neighbours against its own order and returns the canonical `rank` to reconcile to.
+ * an anchor no longer in that column is skipped, and neither anchor means "append to the end". The
+ * client never computes a rank — the server resolves the neighbours against its own order and
+ * returns the canonical `rank` to reconcile to.
+ *
+ * `fromColumnId` is where the drag began. If the card has left it since, the move is refused with a
+ * 409 whose `current` is a {@link MoveConflict}.
  */
 export type MoveCardBody = {
   targetColumnId: string;
   beforeCardId?: string;
   afterCardId?: string;
+  fromColumnId?: string;
 };
+
+/** Where a card someone else moved first is now, and who moved it (null if no longer known). */
+export type MoveConflict = { card: Card; movedBy: string | null };
 
 export const moveCard = (authFetch: AuthFetch, id: string, body: MoveCardBody) =>
   authFetch<Card>(`/api/cards/${id}/move`, { method: "PATCH", ...json(body) });

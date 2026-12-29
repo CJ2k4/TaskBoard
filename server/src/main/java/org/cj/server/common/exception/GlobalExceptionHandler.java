@@ -58,11 +58,11 @@ public class GlobalExceptionHandler {
     }
 
     /**
-     * 409 — an edit started from a value someone else has since changed. The body carries the
-     * resource as it is now, so the client can show the difference instead of reloading.
+     * 409 — a write started from a state someone else has since changed. The body carries what
+     * is current, so the client can show the difference instead of reloading.
      */
-    @ExceptionHandler(FieldConflictException.class)
-    public ResponseEntity<ApiError> handleFieldConflict(FieldConflictException ex, HttpServletRequest request) {
+    @ExceptionHandler(StaleWriteException.class)
+    public ResponseEntity<ApiError> handleStaleWrite(StaleWriteException ex, HttpServletRequest request) {
         HttpStatus status = HttpStatus.CONFLICT;
         return ResponseEntity.status(status).body(new ApiError(java.time.Instant.now(), status.value(),
                 status.getReasonPhrase(), ex.getMessage(), request.getRequestURI(), null, ex.current()));
