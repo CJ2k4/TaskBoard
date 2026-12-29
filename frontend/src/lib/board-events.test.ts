@@ -23,7 +23,7 @@ function board(layout: Record<string, string[]>): BoardDetail {
 }
 
 const event = (type: BoardEventType, payload: unknown): BoardEvent =>
-  ({ type, boardId: "b", seq: 1, actorId: "someone", at: T0, payload });
+  ({ type, boardId: "b", seq: 1, actorId: "someone", clientId: null, at: T0, payload });
 
 /** What a user sees: each column's card titles, columns left to right. */
 const view = (b: BoardDetail) => Object.fromEntries(b.columns.map((c) => [c.column.id, c.cards.map((x) => x.title)]));

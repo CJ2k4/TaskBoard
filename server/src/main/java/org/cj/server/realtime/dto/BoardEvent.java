@@ -14,13 +14,15 @@ import org.cj.server.board.service.BoardChangedEvent;
  * different masters: the domain event is internal and free to change with the services, while
  * this one is a contract with the browser. The {@code at} stamp is added here, at broadcast
  * time. {@code seq} is the board's event number (see {@code BoardEvents}); null for PRESENCE,
- * which is live state rather than a change, and for BOARD_DELETED.
+ * which is live state rather than a change, and for BOARD_DELETED. {@code clientId} is the tab that
+ * made the change, so that tab can skip its own echo.
  */
 public record BoardEvent(
         BoardEventType type,
         UUID boardId,
         Long seq,
         UUID actorId,
+        String clientId,
         Instant at,
         Object payload) {
 
@@ -30,6 +32,7 @@ public record BoardEvent(
                 event.boardId(),
                 event.seq(),
                 event.actorId(),
+                event.clientId(),
                 Instant.now(),
                 event.payload());
     }

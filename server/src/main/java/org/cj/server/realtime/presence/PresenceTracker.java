@@ -161,7 +161,7 @@ public class PresenceTracker {
         // actorId is null: presence must reach everyone, so no client filters it as its own echo.
         messaging.convertAndSend(
                 BoardTopic.of(boardId),
-                new BoardEvent(BoardEventType.PRESENCE, boardId, null, null, Instant.now(), viewers));
+                new BoardEvent(BoardEventType.PRESENCE, boardId, null, null, null, Instant.now(), viewers));
     }
 
     private static final char KEY_SEP = '\0';

@@ -15,6 +15,7 @@ public record StoredBoardEvent(
         UUID boardId,
         long seq,
         UUID actorId,
+        String clientId,
         Instant at,
         @JsonRawValue String payload) {
 }

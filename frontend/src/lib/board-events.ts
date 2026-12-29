@@ -73,6 +73,8 @@ export type BoardEvent = {
   /** Who made the change. Equal to our own user id when this is the echo of our own write. Null for
    *  PRESENCE and the *_RESPACED events, which everyone applies, the actor included. */
   actorId: string | null;
+  /** The browser tab that made the change (see `TAB_ID`). */
+  clientId: string | null;
   at: string;
   payload: unknown;
 };

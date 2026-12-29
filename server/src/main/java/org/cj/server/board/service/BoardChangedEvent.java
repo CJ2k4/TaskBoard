@@ -21,10 +21,13 @@ import org.cj.server.board.dto.BoardEventType;
  * @param actorId the user who made the change. Broadcast back to everyone including them, so
  *                a client that already applied the change optimistically can recognize its own
  *                echo and skip re-applying it
+ * @param clientId the browser tab that made the change (its {@code X-Client-Id} header), so that
+ *                tab alone skips the echo; null when unknown
  * @param type    what happened; also fixes the shape of {@code payload} (see {@link BoardEventType})
  * @param payload the after-state DTO, or a {@link org.cj.server.board.dto.DeletedRef} for
  *                deletions. Typed as {@code Object} because one event class carries every
  *                shape; {@code type} is the discriminator that makes it safe to read
  */
-public record BoardChangedEvent(UUID boardId, Long seq, UUID actorId, BoardEventType type, Object payload) {
+public record BoardChangedEvent(UUID boardId, Long seq, UUID actorId, String clientId,
+                                BoardEventType type, Object payload) {
 }
