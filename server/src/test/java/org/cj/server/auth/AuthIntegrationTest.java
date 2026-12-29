@@ -13,6 +13,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
@@ -42,6 +43,9 @@ class AuthIntegrationTest {
 
     @MockitoBean
     GoogleTokenVerifier googleTokenVerifier;
+
+    @Autowired
+    JdbcClient jdbc;
 
     private String uniqueEmail() {
         return "u-" + UUID.randomUUID() + "@example.com";
@@ -119,6 +123,58 @@ class AuthIntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(om.writeValueAsString(new RefreshRequest(accessToken))))
                 .andExpect(status().isUnauthorized());
+    }
+
+    private org.springframework.test.web.servlet.ResultActions refresh(String refreshToken) throws Exception {
+        return mvc.perform(post("/api/auth/refresh")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(om.writeValueAsString(new RefreshRequest(refreshToken))));
+    }
+
+    private String refreshed(String refreshToken) throws Exception {
+        return om.readTree(refresh(refreshToken).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString()).get("refreshToken").asText();
+    }
+
+    @Test
+    void aRotatedTokenUsedAgainLaterEndsTheWholeSession() throws Exception {
+        String email = uniqueEmail();
+        String first = signIn(email).get("refreshToken").asText();
+        String second = refreshed(first);
+        // A minute later, someone presents the token that was already swapped out: a copy was
+        // stolen. Refuse it, and end the session it belongs to, the legitimate copy included.
+        jdbc.sql("""
+                UPDATE refresh_token SET revoked_at = revoked_at - interval '1 minute'
+                WHERE revoked_at IS NOT NULL AND user_id = (SELECT id FROM app_user WHERE email = ?)""")
+                .param(email).update();
+
+        refresh(first).andExpect(status().isUnauthorized());
+        refresh(second).andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void twoTabsRefreshingWithTheSameTokenAtOnceBothStaySignedIn() throws Exception {
+        String first = signIn(uniqueEmail()).get("refreshToken").asText();
+
+        String tabA = refreshed(first);
+        String tabB = refreshed(first); // moments later: a race, not a theft
+
+        refreshed(tabA);
+        refreshed(tabB);
+    }
+
+    @Test
+    void afterLogoutTheSessionsRefreshTokensAreRefused() throws Exception {
+        String first = signIn(uniqueEmail()).get("refreshToken").asText();
+        String second = refreshed(first);
+
+        mvc.perform(post("/api/auth/logout")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(om.writeValueAsString(new RefreshRequest(second))))
+                .andExpect(status().isNoContent());
+
+        refresh(second).andExpect(status().isUnauthorized());
+        refresh(first).andExpect(status().isUnauthorized());
     }
 
     @Test
