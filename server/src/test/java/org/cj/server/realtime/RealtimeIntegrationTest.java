@@ -358,7 +358,7 @@ class RealtimeIntegrationTest {
     }
 
     @Test
-    void removedMemberIsToldWhoWasRemoved() throws Exception {
+    void removedMemberIsToldAndThenCutOff() throws Exception {
         TestUser owner = newUser();
         TestUser editor = newUser();
         String boardId = createBoard(owner, "Live");
@@ -389,6 +389,9 @@ class RealtimeIntegrationTest {
         // just lost access, rather than some other member.
         assertThat(removed.get("payload").get("userId").asText()).isEqualTo(editor.id());
 
+        // Then nothing later reaches them, even though this client keeps its socket open.
+        createColumn(owner, boardId, "After removal");
+        assertSilent(events);
         session.disconnect();
     }
 
