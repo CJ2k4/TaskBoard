@@ -312,7 +312,8 @@ function BoardContent() {
   const connection: ConnectionState = useBoardEvents({
     boardId: id,
     seq: board?.seq ?? 0,
-    enabled: status === "ready",
+    // Once access is gone there is nothing to listen to; reconnecting would only be refused.
+    enabled: status === "ready" && goneReason === null,
     onEvent: handleBoardEvent,
     onReload: reloadQuietly,
   });
