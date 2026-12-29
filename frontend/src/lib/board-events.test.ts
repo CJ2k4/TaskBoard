@@ -11,7 +11,7 @@ const column = (id: string, rank: string): Column =>
   ({ id, boardId: "b", title: id, rank, createdAt: T0, updatedAt: T0 });
 
 const card = (id: string, columnId: string, rank: string, updatedAt = T0): Card =>
-  ({ id, columnId, boardId: "b", title: id, description: null, label: null, assigneeId: null, rank, createdAt: T0, updatedAt });
+  ({ id, columnId, boardId: "b", title: id, description: null, label: null, assigneeId: null, editedBy: null, rank, createdAt: T0, updatedAt });
 
 /** A board from `{ columnId: [cardId, …] }` in display order; ranks are assigned in that order. */
 function board(layout: Record<string, string[]>): BoardDetail {

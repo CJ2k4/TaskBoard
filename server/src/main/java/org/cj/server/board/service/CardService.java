@@ -1,8 +1,10 @@
 package org.cj.server.board.service;
 
 import java.time.Duration;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
@@ -13,6 +15,7 @@ import org.cj.server.board.dto.BinnedCardResponse;
 import org.cj.server.board.dto.BoardEventType;
 import org.cj.server.board.dto.CardResponse;
 import org.cj.server.board.dto.DeletedRef;
+import org.cj.server.board.dto.FieldChange;
 import org.cj.server.board.dto.MoveCardRequest;
 import org.cj.server.board.dto.RespacedRanks;
 import org.cj.server.board.entity.BoardColumn;
@@ -23,6 +26,7 @@ import org.cj.server.board.repository.BoardColumnRepository;
 import org.cj.server.board.repository.BoardMembershipRepository;
 import org.cj.server.board.repository.CardRepository;
 import org.cj.server.common.exception.ConflictException;
+import org.cj.server.common.exception.FieldConflictException;
 import org.cj.server.common.exception.NotFoundException;
 import org.cj.server.common.ranking.LexoRank;
 import org.cj.server.common.ranking.RankExhaustedException;
@@ -79,15 +83,64 @@ public class CardService {
         return saved;
     }
 
+    /**
+     * Edit some of a card's fields. Each change carries the value the editor started from; if
+     * any field now holds something else, someone changed it meanwhile, so nothing is applied and
+     * the 409 carries the card as it is now. A field already holding the wanted value is not a
+     * conflict, so saving the same change twice succeeds.
+     */
     @Transactional
-    public Card update(UUID cardId, UUID userId, String title, String description,
-                       String label, UUID assigneeId) {
+    public Card update(UUID cardId, UUID userId, Map<String, FieldChange> changes) {
+        if (changes.isEmpty()) {
+            throw new IllegalArgumentException("Nothing to change");
+        }
         Card card = requireCardOnBoard(cardId, userId, Role.EDITOR);
-        requireAssigneeIsMember(card.getBoardId(), assigneeId);
-        card.edit(title, description, label, assigneeId);
+        Map<String, String> values = new HashMap<>();
+        boolean conflict = false;
+        for (Map.Entry<String, FieldChange> change : changes.entrySet()) {
+            String field = change.getKey();
+            String now = card.field(field);
+            String to = validValue(card.getBoardId(), field, change.getValue());
+            conflict |= !Objects.equals(now, change.getValue().from()) && !Objects.equals(now, to);
+            values.put(field, to);
+        }
+        if (conflict) {
+            throw new FieldConflictException("Someone else changed this card", CardResponse.from(card));
+        }
+        card.edit(values, userId);
         Card saved = cards.save(card);
         announce(saved, userId, BoardEventType.CARD_UPDATED);
         return saved;
+    }
+
+    /** The value to store for one field of an edit, or a 400 if it isn't allowed. */
+    private String validValue(UUID boardId, String field, FieldChange change) {
+        if (change == null) {
+            throw new IllegalArgumentException(field + ": expected {from, to}");
+        }
+        String to = change.to();
+        switch (field) {
+            case "title" -> {
+                if (to == null || to.isBlank() || to.length() > 280) {
+                    throw new IllegalArgumentException("Title must be 1 to 280 characters");
+                }
+            }
+            case "description" -> requireMaxLength(field, to, 5000);
+            case "label" -> requireMaxLength(field, to, 40);
+            case "assigneeId" -> {
+                UUID assignee = to == null ? null : UUID.fromString(to);
+                requireAssigneeIsMember(boardId, assignee);
+                return assignee == null ? null : assignee.toString();
+            }
+            default -> throw new IllegalArgumentException("Unknown card field: " + field);
+        }
+        return to;
+    }
+
+    private static void requireMaxLength(String field, String value, int max) {
+        if (value != null && value.length() > max) {
+            throw new IllegalArgumentException(field + " must be at most " + max + " characters");
+        }
     }
 
     /**

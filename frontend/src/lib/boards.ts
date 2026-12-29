@@ -10,6 +10,7 @@
  * Sharing/membership calls live next door in `members.ts`.
  */
 
+import type { CardChanges } from "@/lib/card-edit";
 import type { BoardEvent } from "@/lib/board-events";
 
 /** A function that performs an authenticated API call. Matches `useAuth().authFetch`. */
@@ -70,6 +71,8 @@ export type Card = {
   label: string | null;
   /** Optional assignee — an app_user id; the name is resolved client-side from the board roster. */
   assigneeId: string | null;
+  /** Who last edited the fields above, if anyone has. */
+  editedBy: string | null;
   rank: string;
   createdAt: string;
   updatedAt: string;
@@ -163,18 +166,12 @@ export const createCard = (
     ...json({ title, description }),
   });
 
-export const updateCard = (
-  authFetch: AuthFetch,
-  id: string,
-  title: string,
-  description: string | null,
-  label: string | null,
-  assigneeId: string | null,
-) =>
-  authFetch<Card>(`/api/cards/${id}`, {
-    method: "PATCH",
-    ...json({ title, description, label, assigneeId }),
-  });
+/**
+ * Save the touched fields of a card. Rejects with a 409 `ApiError` whose `current` is the card as
+ * it is now when someone else changed one of those fields first; nothing is saved then.
+ */
+export const updateCard = (authFetch: AuthFetch, id: string, changes: CardChanges) =>
+  authFetch<Card>(`/api/cards/${id}`, { method: "PATCH", ...json(changes) });
 
 export const deleteCard = (authFetch: AuthFetch, id: string) =>
   authFetch<void>(`/api/cards/${id}`, { method: "DELETE" });

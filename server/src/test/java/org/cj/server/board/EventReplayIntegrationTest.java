@@ -76,7 +76,7 @@ class EventReplayIntegrationTest extends IntegrationTest {
         String cardId = send(post("/api/columns/" + columnId + "/cards"), owner, "{\"title\":\"First\"}")
                 .get("id").asText();
         send(post("/api/columns/" + columnId + "/cards"), owner, "{\"title\":\"Second\"}");
-        send(patch("/api/cards/" + cardId), owner, "{\"title\":\"First, renamed\"}");
+        send(patch("/api/cards/" + cardId), owner, "{\"title\":{\"from\":\"First\",\"to\":\"First, renamed\"}}");
 
         JsonNode missed = events(owner, boardId, seen, status().isOk());
         List<String> got = new ArrayList<>();

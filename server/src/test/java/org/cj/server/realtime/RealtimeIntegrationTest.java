@@ -293,7 +293,7 @@ class RealtimeIntegrationTest {
 
         mvc.perform(auth(patch("/api/cards/" + cardId), owner)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"title\":\"Ship it twice\"}"))
+                        .content("{\"title\":{\"from\":\"Ship it\",\"to\":\"Ship it twice\"}}"))
                 .andExpect(status().isOk());
         JsonNode updated = nextEvent(events);
         assertThat(updated.get("type").asText()).isEqualTo("CARD_UPDATED");

@@ -47,6 +47,7 @@ import {
   type MoveCardBody,
   type MoveColumnBody,
 } from "@/lib/boards";
+import type { CardChanges } from "@/lib/card-edit";
 import { Protected } from "@/components/protected";
 import { PageNote } from "@/components/page-note";
 import { BrandMark } from "@/components/brand-mark";
@@ -146,13 +147,12 @@ function BoardContent() {
   const [status, setStatus] = useState<"loading" | "ready" | "notfound" | "error">(
     "loading",
   );
-  // The card currently open in the modal, or null. Held by id-carrying object so edits
-  // reflect immediately when we refresh it from state.
+  // The card open in the modal, as it was when opened. The modal is given the live copy from
+  // `board` (see `liveOpenCard`), and this one only once the card is gone.
   const [openCard, setOpenCard] = useState<Card | null>(null);
-  // Someone else touched the open card while we had it open. We never overwrite the modal's
-  // fields (that's the user's draft) — just flag it, so the modal can warn before a save clobbers
-  // their change ("edited" here) or tell us the card is gone ("deleted").
-  const [openCardConflict, setOpenCardConflict] = useState<"edited" | "deleted" | null>(null);
+  const liveOpenCard = openCard
+    ? board?.columns.flatMap((c) => c.cards).find((c) => c.id === openCard.id)
+    : undefined;
   const [sharing, setSharing] = useState(false);
   const [activityOpen, setActivityOpen] = useState(false);
   const [binOpen, setBinOpen] = useState(false);
@@ -305,18 +305,6 @@ function BoardContent() {
       return;
     }
 
-    // If the change touches the card we have open, flag it — but never rewrite the fields the
-    // user is editing. A delete wins over a prior edit flag: the card is simply gone.
-    if (openCard) {
-      const payloadId = (event.payload as { id?: string })?.id;
-      if (payloadId === openCard.id) {
-        if (event.type === "CARD_DELETED") setOpenCardConflict("deleted");
-        else if (event.type === "CARD_UPDATED" || event.type === "CARD_MOVED") {
-          setOpenCardConflict((prev) => (prev === "deleted" ? prev : "edited"));
-        }
-      }
-    }
-
     setBoard((prev) => (prev === null ? prev : applyBoardEvent(prev, event)));
   }
 
@@ -381,31 +369,19 @@ function BoardContent() {
     replaceColumnCards(columnId, (cards) => [...cards, card]);
   }
 
-  async function handleSaveCard(
-    title: string,
-    description: string | null,
-    label: string | null,
-    assigneeId: string | null,
-  ) {
+  async function handleSaveCard(changes: CardChanges) {
     if (openCard === null) return;
-    const updated = await updateCard(
-      authFetch,
-      openCard.id,
-      title,
-      description,
-      label,
-      assigneeId,
-    );
+    const updated = await updateCard(authFetch, openCard.id, changes);
     replaceColumnCards(updated.columnId, (cards) =>
       cards.map((c) => (c.id === updated.id ? updated : c)),
     );
   }
 
   async function handleDeleteCard() {
-    if (openCard === null) return;
-    await deleteCard(authFetch, openCard.id);
-    replaceColumnCards(openCard.columnId, (cards) =>
-      cards.filter((c) => c.id !== openCard.id),
+    if (liveOpenCard === undefined) return;
+    await deleteCard(authFetch, liveOpenCard.id);
+    replaceColumnCards(liveOpenCard.columnId, (cards) =>
+      cards.filter((c) => c.id !== liveOpenCard.id),
     );
     setBinNonce((n) => n + 1);
     closeCard();
@@ -436,15 +412,8 @@ function BoardContent() {
     setBinNonce((n) => n + 1);
   }
 
-  /** Open a card in the modal, starting from a clean (no-conflict) slate. */
-  function openCardModal(card: Card) {
-    setOpenCardConflict(null);
-    setOpenCard(card);
-  }
-
   function closeCard() {
     setOpenCard(null);
-    setOpenCardConflict(null);
   }
 
   // --- drag-and-drop (cards and columns) ---
@@ -836,7 +805,7 @@ function BoardContent() {
                 onRename={(title) => handleRenameColumn(column.id, title)}
                 onDelete={() => handleDeleteColumn(column.id)}
                 onCreateCard={(title) => handleAddCard(column.id, title)}
-                onCardClick={openCardModal}
+                onCardClick={setOpenCard}
                 onBinCard={handleBinCard}
               />
             ))}
@@ -882,13 +851,14 @@ function BoardContent() {
 
       {openCard && (
         <CardModal
-          card={openCard}
+          card={liveOpenCard ?? openCard}
           canEdit={canEdit}
           columnTitle={
-            board.columns.find((c) => c.column.id === openCard.columnId)?.column.title ?? ""
+            board.columns.find((c) => c.column.id === (liveOpenCard ?? openCard).columnId)?.column
+              .title ?? ""
           }
           members={assignableMembers}
-          conflict={openCardConflict}
+          deleted={liveOpenCard === undefined}
           onClose={closeCard}
           onSave={handleSaveCard}
           onDelete={handleDeleteCard}

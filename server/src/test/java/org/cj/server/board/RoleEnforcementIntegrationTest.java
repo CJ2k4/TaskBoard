@@ -136,7 +136,7 @@ class RoleEnforcementIntegrationTest extends IntegrationTest {
         all.add(post("/api/columns/" + b.columnId() + "/cards")
                 .contentType(MediaType.APPLICATION_JSON).content("{\"title\":\"New card\"}"));
         all.add(patch("/api/cards/" + b.cardId())
-                .contentType(MediaType.APPLICATION_JSON).content("{\"title\":\"Edited\"}"));
+                .contentType(MediaType.APPLICATION_JSON).content("{\"title\":{\"from\":\"First\",\"to\":\"Edited\"}}"));
         all.add(patch("/api/cards/" + b.cardId() + "/move")
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"targetColumnId\":\"" + b.columnId() + "\"}"));
