@@ -51,9 +51,9 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         if (token != null && SecurityContextHolder.getContext().getAuthentication() == null) {
             try {
                 Claims claims = jwt.parse(token); // verifies signature + expiry
-                // Refresh tokens must never authenticate an API call — they only buy new
-                // access tokens at /api/auth/refresh.
-                if (!jwt.isRefresh(claims)) {
+                // Only access tokens authenticate a call. (Refresh JWTs from before refresh
+                // tokens moved to the database are signed with the same key.)
+                if (jwt.isAccess(claims)) {
                     authenticate(request, claims);
                 }
             } catch (JwtException | IllegalArgumentException ex) {

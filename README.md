@@ -206,8 +206,11 @@ each spin-down.
 - `/api/health` is a **liveness ping only** and does not touch the database. That is deliberate: a
   restart on a brief DB hiccup would drop every open board's WebSocket, and Flyway already proves the
   database at startup.
-- Refresh tokens live in `localStorage` and are **not revocable** (no `jti`, no denylist) — logout is
-  client-side, and rotating `JWT_SECRET` is the only kill switch.
+- Refresh tokens live in `localStorage`. They are random strings stored hashed in `refresh_token`,
+  swapped on every refresh, and **revoked on logout**. Reusing a token that was already swapped
+  (more than 30 s later) ends that whole session. Access tokens are still stateless JWTs, so one
+  keeps working up to 15 minutes after logout. To sign everyone out:
+  `DELETE FROM refresh_token;` (rotating `JWT_SECRET` also kills the access tokens).
 - **A free Render instance spins down after 15 minutes without inbound traffic**, and Render's own
   health checks do not count as traffic. This hurts a realtime app more than a request/response one:
   spinning down kills every open WebSocket, and the next visitor waits out a full cold start on

@@ -29,6 +29,7 @@ import jakarta.websocket.WebSocketContainer;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
@@ -94,14 +95,13 @@ class RealtimeIntegrationTest {
 
     // ---------------------------------------------------------------- fixtures
 
-    private record TestUser(String id, String token, String refreshToken, String email) {}
+    private record TestUser(String id, String token, String email) {}
 
     private TestUser newUser() {
         String email = "rt-" + UUID.randomUUID() + "@example.com";
         org.cj.server.auth.entity.User u =
                 users.save(org.cj.server.auth.entity.User.createOAuth(email, "Ada", null));
-        org.cj.server.auth.dto.TokenPair tokens = jwt.issueTokens(u);
-        return new TestUser(u.getId().toString(), tokens.accessToken(), tokens.refreshToken(), email);
+        return new TestUser(u.getId().toString(), jwt.issueAccessToken(u), email);
     }
 
     private MockHttpServletRequestBuilder auth(MockHttpServletRequestBuilder b, TestUser user) {
@@ -713,11 +713,15 @@ class RealtimeIntegrationTest {
     }
 
     @Test
-    void connectWithARefreshTokenIsRejected() throws Exception {
+    void connectWithAnOldRefreshJwtIsRejected(@Value("${app.jwt.secret}") String secret) throws Exception {
         TestUser user = newUser();
-        // A refresh token is a valid, correctly signed JWT — it just isn't a key to the API,
-        // and must not become one here.
-        assertConnectRefused("Bearer " + user.refreshToken());
+        // Refresh tokens used to be JWTs signed with the same key. Ones issued before the switch
+        // stay valid-looking for 7 days; they must not open a live feed.
+        String old = io.jsonwebtoken.Jwts.builder().subject(user.id()).claim("type", "refresh")
+                .expiration(new java.util.Date(System.currentTimeMillis() + 60_000))
+                .signWith(io.jsonwebtoken.security.Keys.hmacShaKeyFor(secret.getBytes(java.nio.charset.StandardCharsets.UTF_8)))
+                .compact();
+        assertConnectRefused("Bearer " + old);
     }
 
     @Test

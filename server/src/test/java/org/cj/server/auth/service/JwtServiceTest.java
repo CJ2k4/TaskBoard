@@ -13,6 +13,8 @@ import org.cj.server.auth.entity.User;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.ExpiredJwtException;
 import io.jsonwebtoken.JwtException;
+import io.jsonwebtoken.Jwts;
+import io.jsonwebtoken.security.Keys;
 
 /**
  * Unit tests for {@link JwtService}. No Spring context — we construct the service directly
@@ -25,7 +27,7 @@ class JwtServiceTest {
     // Must be >= 32 bytes for HS256.
     private static final String SECRET = "test-secret-that-is-definitely-long-enough-0123456789";
 
-    private final JwtService jwt = new JwtService(SECRET, Duration.ofMinutes(15), Duration.ofDays(7), new MockEnvironment());
+    private final JwtService jwt = new JwtService(SECRET, Duration.ofMinutes(15), new MockEnvironment());
     private final User user = User.createOAuth("ada@example.com", "Ada", null);
 
     @Test
@@ -36,15 +38,18 @@ class JwtServiceTest {
         assertThat(jwt.userId(claims)).isEqualTo(user.getId());
         assertThat(claims.get("email", String.class)).isEqualTo("ada@example.com");
         assertThat(claims.get("name", String.class)).isEqualTo("Ada");
-        assertThat(jwt.isRefresh(claims)).isFalse();
+        assertThat(jwt.isAccess(claims)).isTrue();
     }
 
     @Test
-    void refreshTokenIsMarkedAsRefresh() {
-        Claims claims = jwt.parse(jwt.issueRefreshToken(user));
+    void aRefreshJwtFromBeforeTheSwitchIsNotAnAccessToken() {
+        // Refresh tokens used to be JWTs signed with this same key, valid for 7 days.
+        String old = Jwts.builder().subject(user.getId().toString()).claim("type", "refresh")
+                .expiration(new java.util.Date(System.currentTimeMillis() + 60_000))
+                .signWith(Keys.hmacShaKeyFor(SECRET.getBytes(java.nio.charset.StandardCharsets.UTF_8)))
+                .compact();
 
-        assertThat(jwt.userId(claims)).isEqualTo(user.getId());
-        assertThat(jwt.isRefresh(claims)).isTrue();
+        assertThat(jwt.isAccess(jwt.parse(old))).isFalse();
     }
 
     @Test
@@ -61,7 +66,7 @@ class JwtServiceTest {
     void tokenSignedWithADifferentSecretIsRejected() {
         JwtService other = new JwtService(
                 "a-totally-different-secret-key-value-9876543210abcdef",
-                Duration.ofMinutes(15), Duration.ofDays(7), new MockEnvironment());
+                Duration.ofMinutes(15), new MockEnvironment());
         String foreignToken = other.issueAccessToken(user);
 
         assertThatThrownBy(() -> jwt.parse(foreignToken)).isInstanceOf(JwtException.class);
@@ -70,7 +75,7 @@ class JwtServiceTest {
     @Test
     void expiredTokenIsRejected() {
         // Negative TTL → the token is born already expired.
-        JwtService shortLived = new JwtService(SECRET, Duration.ofSeconds(-10), Duration.ofSeconds(-10), new MockEnvironment());
+        JwtService shortLived = new JwtService(SECRET, Duration.ofSeconds(-10), new MockEnvironment());
         String token = shortLived.issueAccessToken(user);
 
         assertThatThrownBy(() -> jwt.parse(token)).isInstanceOf(ExpiredJwtException.class);
@@ -79,7 +84,7 @@ class JwtServiceTest {
     @Test
     void missingSecretRefusesToBoot() {
         // application.properties leaves app.jwt.secret empty when JWT_SECRET is unset.
-        assertThatThrownBy(() -> new JwtService("", Duration.ofMinutes(15), Duration.ofDays(7), new MockEnvironment()))
+        assertThatThrownBy(() -> new JwtService("", Duration.ofMinutes(15), new MockEnvironment()))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("JWT_SECRET");
     }
@@ -88,7 +93,7 @@ class JwtServiceTest {
     void devSecretIsRefusedOutsideTheDevProfile() {
         // No profile at all is exactly the forgot-to-configure deploy — it must fail, not pass.
         assertThatThrownBy(() -> new JwtService(JwtService.INSECURE_DEFAULT_SECRET,
-                Duration.ofMinutes(15), Duration.ofDays(7), new MockEnvironment()))
+                Duration.ofMinutes(15), new MockEnvironment()))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("public dev secret");
     }
@@ -98,7 +103,7 @@ class JwtServiceTest {
         MockEnvironment dev = new MockEnvironment();
         dev.setActiveProfiles(JwtService.DEV_PROFILE);
         JwtService devJwt = new JwtService(JwtService.INSECURE_DEFAULT_SECRET,
-                Duration.ofMinutes(15), Duration.ofDays(7), dev);
+                Duration.ofMinutes(15), dev);
 
         assertThat(devJwt.userId(devJwt.parse(devJwt.issueAccessToken(user)))).isEqualTo(user.getId());
     }
