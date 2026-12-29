@@ -17,10 +17,16 @@ import jakarta.validation.constraints.NotNull;
  * If both are sent, {@code afterCardId} wins. Neighbours are resolved against the
  * <em>server's</em> current order, so a slightly stale client still lands a valid,
  * near-intended placement — the server is the ordering authority, and the response carries
- * the canonical {@code rank} to reconcile to.
+ * the canonical {@code rank} to reconcile to. A named neighbour that is no longer in the target
+ * column is skipped: after, then before, then the end.
+ *
+ * <p>{@code fromColumnId} is the column the card was dragged from. If the card has since left it,
+ * someone else moved it first, and the move is refused with a 409 ({@link MoveConflict}). Omitted,
+ * nothing is checked.
  */
 public record MoveCardRequest(
         @NotNull UUID targetColumnId,
         UUID beforeCardId,
-        UUID afterCardId) {
+        UUID afterCardId,
+        UUID fromColumnId) {
 }
