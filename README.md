@@ -52,7 +52,7 @@ cd frontend && npm run typecheck && npm run lint && npm run build
 
 The backend's deployed shape is committed as a Render Blueprint in [`render.yaml`](render.yaml) —
 the service and every environment variable except the secrets, which Render prompts for once and
-stores itself. There is **no CD**: `autoDeploy` is off and deploys are a deliberate action.
+stores itself. A push to `main` deploys once its CI checks pass (`autoDeployTrigger: checksPass`).
 
 The database is deliberately **not** Render Postgres: a free Render database is deleted 30 days
 after it is created, a hard expiry rather than a usage cap. Neon's free tier has no expiry, at the
@@ -99,7 +99,7 @@ deploy the backend with a placeholder origin first and correct it at the end.
 
    Doing it by hand instead? Web Service → Docker, **Root Directory `server`** (also the Docker
    build context, which is why the Dockerfile lives there), health check `/api/health`, auto-deploy
-   off, and every variable from the table below — `render.yaml` is the checklist.
+   "After CI Checks Pass", and every variable from the table below — `render.yaml` is the checklist.
 5. **Vercel → Import Project.** Root Directory `frontend`, Node 22, and both `NEXT_PUBLIC_*` vars
    set **before the first build** — they are inlined into the bundle, so setting them afterwards
    needs a redeploy, not a restart. Note the production URL.
