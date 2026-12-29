@@ -358,7 +358,7 @@ class RealtimeIntegrationTest {
     }
 
     @Test
-    void removedMemberIsToldWhoWasRemoved() throws Exception {
+    void removedMemberIsToldAndThenCutOff() throws Exception {
         TestUser owner = newUser();
         TestUser editor = newUser();
         String boardId = createBoard(owner, "Live");
@@ -389,7 +389,14 @@ class RealtimeIntegrationTest {
         // just lost access, rather than some other member.
         assertThat(removed.get("payload").get("userId").asText()).isEqualTo(editor.id());
 
-        session.disconnect();
+        // Then the server closes their socket, so nothing later reaches them.
+        long deadline = System.currentTimeMillis() + 1_000;
+        while (session.isConnected() && System.currentTimeMillis() < deadline) {
+            Thread.sleep(20);
+        }
+        assertThat(session.isConnected()).as("removed member's session closed within 1 s").isFalse();
+        createColumn(owner, boardId, "After removal");
+        assertSilent(events);
     }
 
     @Test
