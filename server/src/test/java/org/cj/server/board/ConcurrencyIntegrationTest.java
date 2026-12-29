@@ -96,6 +96,30 @@ class ConcurrencyIntegrationTest extends IntegrationTest {
     }
 
     @Test
+    void twoMovesFromTheSameOriginGiveOneMoveAndOneConflict() throws Exception {
+        String token = newUserToken();
+        String boardId = createBoard(token);
+        String from = createColumn(token, boardId, "From");
+        String left = createColumn(token, boardId, "Left");
+        String right = createColumn(token, boardId, "Right");
+
+        for (int round = 0; round < ROUNDS; round++) {
+            String cardId = createCard(token, from, "card " + round);
+            List<MockHttpServletResponse> results = race(2, i -> json(patch("/api/cards/" + cardId + "/move"), token,
+                    "{\"targetColumnId\":\"" + (i == 0 ? left : right) + "\",\"fromColumnId\":\"" + from + "\"}"));
+
+            List<Integer> statuses = results.stream().map(MockHttpServletResponse::getStatus).sorted().toList();
+            assertThat(statuses).as("round %d", round).containsExactly(200, 409);
+            String winner = results.get(0).getStatus() == 200 ? left : right;
+            assertThat(cardRepository.findById(UUID.fromString(cardId)).orElseThrow().getColumnId().toString())
+                    .as("the card is where the winner put it, round %d", round).isEqualTo(winner);
+            MockHttpServletResponse loser = results.get(0).getStatus() == 409 ? results.get(0) : results.get(1);
+            assertThat(om.readTree(loser.getContentAsString()).at("/current/card/columnId").asText())
+                    .as("the 409 says where the card is now, round %d", round).isEqualTo(winner);
+        }
+    }
+
+    @Test
     void anEditRacingAMoveKeepsBoth() throws Exception {
         String token = newUserToken();
         String boardId = createBoard(token);
