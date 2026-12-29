@@ -14,8 +14,8 @@ services:
     # internet to reach it, so distance is paid on each one.
     region: singapore
     branch: main
-    # No CD: deploys are a deliberate button press, not a side effect of pushing.
-    autoDeploy: false
+    # Deploy each push to main, but only once its CI checks pass.
+    autoDeployTrigger: checksPass
     dockerfilePath: ./server/Dockerfile
     # Build context is server/ only, so the frontend never enters the image build.
     dockerContext: ./server
