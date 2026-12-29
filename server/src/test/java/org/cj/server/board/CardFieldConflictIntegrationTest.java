@@ -130,6 +130,7 @@ class CardFieldConflictIntegrationTest extends IntegrationTest {
         edit(cardId, alice, "{\"label\":{\"from\":null,\"to\":\"" + "x".repeat(41) + "\"}}")
                 .andExpect(status().isBadRequest());
         edit(cardId, alice, "{}").andExpect(status().isBadRequest());
+        edit(cardId, alice, "{\"title\":\"no from\"}").andExpect(status().isBadRequest());
         edit(cardId, alice, "{\"assigneeId\":{\"from\":null,\"to\":\"" + person().id() + "\"}}")
                 .andExpect(status().isBadRequest());
     }

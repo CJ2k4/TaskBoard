@@ -1,6 +1,7 @@
 package org.cj.server.board.entity;
 
 import java.time.Instant;
+import java.util.Map;
 import java.util.UUID;
 
 import jakarta.persistence.Column;
@@ -45,6 +46,10 @@ public class Card {
      *  board aggregate load stays join-free; the client resolves the name from the member list. */
     @Column(name = "assignee_id")
     private UUID assigneeId;
+
+    /** Who last edited the fields above. Null until someone does, or once they're deleted. */
+    @Column(name = "edited_by")
+    private UUID editedBy;
 
     @Column(nullable = false, length = 64)
     private String rank;
@@ -94,12 +99,29 @@ public class Card {
         return new Card(UUID.randomUUID(), columnId, boardId, title, description, null, null, rank, now, now);
     }
 
-    /** Edit the last-write-wins fields (title/description/label/assignee), bumping {@code updatedAt}. */
-    public void edit(String title, String description, String label, UUID assigneeId) {
-        this.title = title;
-        this.description = description;
-        this.label = label;
-        this.assigneeId = assigneeId;
+    /** An editable field by its API name, as text (the assignee as its id). */
+    public String field(String name) {
+        return switch (name) {
+            case "title" -> title;
+            case "description" -> description;
+            case "label" -> label;
+            case "assigneeId" -> assigneeId == null ? null : assigneeId.toString();
+            default -> throw new IllegalArgumentException("Unknown card field: " + name);
+        };
+    }
+
+    /** Set editable fields by API name. The caller has already validated the values. */
+    public void edit(Map<String, String> values, UUID editor) {
+        values.forEach((name, value) -> {
+            switch (name) {
+                case "title" -> title = value;
+                case "description" -> description = value;
+                case "label" -> label = value;
+                case "assigneeId" -> assigneeId = value == null ? null : UUID.fromString(value);
+                default -> throw new IllegalArgumentException("Unknown card field: " + name);
+            }
+        });
+        this.editedBy = editor;
         this.updatedAt = Instant.now();
     }
 
@@ -186,6 +208,10 @@ public class Card {
 
     public Instant getCreatedAt() {
         return createdAt;
+    }
+
+    public UUID getEditedBy() {
+        return editedBy;
     }
 
     public Instant getUpdatedAt() {

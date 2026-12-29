@@ -19,7 +19,8 @@ import com.fasterxml.jackson.annotation.JsonInclude;
  * }
  * }</pre>
  *
- * {@code fieldErrors} is only present on validation failures (see {@link #JsonInclude}).
+ * {@code fieldErrors} is only present on validation failures, and {@code current} only on an edit
+ * conflict, where it is the resource as it is now (see {@link #JsonInclude}).
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public record ApiError(
@@ -28,13 +29,14 @@ public record ApiError(
         String error,
         String message,
         String path,
-        List<FieldError> fieldErrors) {
+        List<FieldError> fieldErrors,
+        Object current) {
 
     /** One invalid field and why, for form/validation errors. */
     public record FieldError(String field, String message) {}
 
     /** Convenience factory for the common case with no field-level detail. */
     public static ApiError of(int status, String error, String message, String path) {
-        return new ApiError(Instant.now(), status, error, message, path, null);
+        return new ApiError(Instant.now(), status, error, message, path, null, null);
     }
 }

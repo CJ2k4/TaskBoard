@@ -156,7 +156,7 @@ class CardBinIntegrationTest extends IntegrationTest {
 
         // To everything but the bin, a binned card does not exist.
         mvc.perform(auth(patch("/api/cards/" + cardId), token)
-                        .contentType(MediaType.APPLICATION_JSON).content("{\"title\":\"Edited\"}"))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"title\":{\"from\":\"Gone\",\"to\":\"Edited\"}}"))
                 .andExpect(status().isNotFound());
         mvc.perform(auth(patch("/api/cards/" + cardId + "/move"), token)
                         .contentType(MediaType.APPLICATION_JSON)

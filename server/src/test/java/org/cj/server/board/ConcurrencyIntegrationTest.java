@@ -103,11 +103,13 @@ class ConcurrencyIntegrationTest extends IntegrationTest {
         String to = createColumn(token, boardId, "To");
 
         for (int round = 0; round < ROUNDS; round++) {
-            String cardId = createCard(token, from, "before " + round);
+            String before = "before " + round;
+            String cardId = createCard(token, from, before);
             String title = "after " + round;
             List<MockHttpServletResponse> results = race(2, i -> i == 0
                     ? json(patch("/api/cards/" + cardId + "/move"), token, "{\"targetColumnId\":\"" + to + "\"}")
-                    : json(patch("/api/cards/" + cardId), token, "{\"title\":\"" + title + "\"}"));
+                    : json(patch("/api/cards/" + cardId), token,
+                            "{\"title\":{\"from\":\"" + before + "\",\"to\":\"" + title + "\"}}"));
 
             assertThat(results).allSatisfy(r -> assertThat(r.getStatus()).isEqualTo(200));
             Card card = cardRepository.findById(UUID.fromString(cardId)).orElseThrow();

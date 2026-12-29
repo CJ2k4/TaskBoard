@@ -5,6 +5,15 @@ import { createPortal } from "react-dom";
 
 import { ApiError } from "@/lib/api";
 import type { Card } from "@/lib/boards";
+import {
+  changes,
+  rebase,
+  resolve,
+  startEdit,
+  type CardChanges,
+  type CardField,
+  type FieldConflict,
+} from "@/lib/card-edit";
 import { avatarColor, initials } from "@/lib/avatar";
 import { InlineConfirmButton } from "@/components/board/inline-confirm-button";
 
@@ -26,17 +35,18 @@ export type Assignable = { userId: string; name: string };
  * A viewer (`canEdit` false) still opens cards — reading a card is the whole point of having
  * read access — but every field is read-only and Save/Delete are gone, leaving Close.
  *
- * `conflict` reflects a live change to this same card by someone else while it's open (M5). We
- * never overwrite the fields — that would eat the user's draft — so instead we warn: "edited"
- * means saving will overwrite their version (the last-write-wins policy, made visible), and
- * "deleted" means the card is already gone, so there's nothing left to save.
+ * `card` is the card as it is now, live. Fields the user hasn't touched follow it; a touched field
+ * someone else changed shows their value with "Keep mine" / "Use theirs" (`lib/card-edit.ts`), and
+ * Save waits until each is settled. Save sends only the touched fields. If the server still finds
+ * a conflict (409), its copy of the card is folded in the same way. `deleted` means the card is
+ * gone, so there's nothing left to save.
  */
 export function CardModal({
   card,
   canEdit,
   columnTitle,
   members,
-  conflict = null,
+  deleted,
   onClose,
   onSave,
   onDelete,
@@ -45,20 +55,22 @@ export function CardModal({
   canEdit: boolean;
   columnTitle: string;
   members: Assignable[];
-  conflict?: "edited" | "deleted" | null;
+  deleted: boolean;
   onClose: () => void;
-  onSave: (
-    title: string,
-    description: string | null,
-    label: string | null,
-    assigneeId: string | null,
-  ) => Promise<void>;
+  onSave: (changes: CardChanges) => Promise<void>;
   onDelete: () => Promise<void>;
 }) {
-  const [title, setTitle] = useState(card.title);
-  const [description, setDescription] = useState(card.description ?? "");
-  const [label, setLabel] = useState(card.label ?? "");
-  const [assigneeId, setAssigneeId] = useState(card.assigneeId ?? "");
+  const [edit, setEdit] = useState(() => startEdit(card));
+  // Fold each new version of the card into the edit while rendering (no effect, no flash).
+  const [seen, setSeen] = useState(card);
+  if (card !== seen) {
+    setSeen(card);
+    setEdit((e) => rebase(e, card));
+  }
+  const { title, description, label, assigneeId } = edit.draft;
+  const set = (field: CardField, value: string) =>
+    setEdit((e) => ({ ...e, draft: { ...e.draft, [field]: value } }));
+  const unsettled = Object.keys(edit.conflicts).length > 0;
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -72,25 +84,64 @@ export function CardModal({
   }, [onClose]);
 
   const assignee = members.find((m) => m.userId === assigneeId) ?? null;
+  const nameOf = (userId: string | null) =>
+    members.find((m) => m.userId === userId)?.name ?? "Someone";
+
+  /** The note under a field someone else changed while the user was editing it. */
+  function conflictNote(field: CardField, shown: (value: string | null) => string) {
+    const conflict: FieldConflict | undefined = edit.conflicts[field];
+    if (!conflict) return null;
+    return (
+      <div
+        className="animate-pop-in mt-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-800"
+        role="alert"
+      >
+        <p className="line-clamp-2">
+          {nameOf(conflict.by)} changed this to {shown(conflict.theirs)}.
+        </p>
+        <div className="mt-1.5 flex gap-2">
+          <button
+            type="button"
+            onClick={() => setEdit((e) => resolve(e, field, "mine"))}
+            className="press rounded-md border border-amber-400 px-2 py-0.5 font-medium hover:bg-amber-100"
+          >
+            Keep mine
+          </button>
+          <button
+            type="button"
+            onClick={() => setEdit((e) => resolve(e, field, "theirs"))}
+            className="press rounded-md border border-amber-400 px-2 py-0.5 font-medium hover:bg-amber-100"
+          >
+            Use theirs
+          </button>
+        </div>
+      </div>
+    );
+  }
+  const quoted = (value: string | null) => (value === null ? "nothing" : `“${value}”`);
 
   async function save() {
     if (!title.trim()) {
       setError("Title can't be empty.");
       return;
     }
+    const touched = changes(edit);
+    if (Object.keys(touched).length === 0) {
+      onClose();
+      return;
+    }
     setError(null);
     setSaving(true);
     try {
-      // Empty strings collapse to null, matching the nullable DB columns.
-      await onSave(
-        title.trim(),
-        description.trim() === "" ? null : description.trim(),
-        label.trim() === "" ? null : label.trim(),
-        assigneeId === "" ? null : assigneeId,
-      );
+      await onSave(touched);
       onClose();
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Couldn't save the card.");
+      if (err instanceof ApiError && err.status === 409 && err.current) {
+        // Someone saved first. Their copy shows up as conflicts to settle, like a live change.
+        setEdit((e) => rebase(e, err.current as Card));
+      } else {
+        setError(err instanceof ApiError ? err.message : "Couldn't save the card.");
+      }
       setSaving(false);
     }
   }
@@ -126,7 +177,7 @@ export function CardModal({
           </button>
         </div>
 
-        {conflict && (
+        {(deleted || unsettled) && (
           <p
             className="animate-pop-in mt-4 flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs leading-relaxed text-amber-800"
             role="alert"
@@ -134,9 +185,9 @@ export function CardModal({
             <span aria-hidden className="mt-px">
               ⚠
             </span>
-            {conflict === "deleted"
+            {deleted
               ? "Someone else deleted this card. Your changes can no longer be saved."
-              : "Someone else changed this card. Saving will overwrite their version."}
+              : "Someone else changed what you're editing. Choose what to keep below, then save."}
           </p>
         )}
 
@@ -145,10 +196,11 @@ export function CardModal({
           type="text"
           value={title}
           readOnly={!canEdit}
-          onChange={(e) => setTitle(e.target.value)}
+          onChange={(e) => set("title", e.target.value)}
           placeholder="Card title"
           className="mt-4 w-full rounded-lg border border-transparent bg-transparent px-2 -mx-2 text-2xl font-bold tracking-tight text-zinc-900 outline-none transition-colors duration-200 hover:border-line focus:border-brand-300 focus:bg-white read-only:cursor-default read-only:hover:border-transparent"
         />
+        {conflictNote("title", quoted)}
 
         {/* Label */}
         {canEdit && (
@@ -156,11 +208,12 @@ export function CardModal({
             <input
               type="text"
               value={label}
-              onChange={(e) => setLabel(e.target.value)}
+              onChange={(e) => set("label", e.target.value)}
               maxLength={40}
               placeholder="e.g. Backend"
               className="w-full max-w-xs rounded-lg border border-line bg-white px-3 py-2 text-sm text-zinc-900 outline-none transition-shadow duration-200 focus:border-brand-400 focus:shadow-[0_0_0_4px_rgba(99,102,241,0.12)]"
             />
+            {conflictNote("label", quoted)}
           </Section>
         )}
 
@@ -187,7 +240,7 @@ export function CardModal({
             {canEdit ? (
               <select
                 value={assigneeId}
-                onChange={(e) => setAssigneeId(e.target.value)}
+                onChange={(e) => set("assigneeId", e.target.value)}
                 className="cursor-pointer rounded-lg border border-line bg-white px-3 py-2 text-sm text-zinc-900 outline-none transition-shadow duration-200 focus:border-brand-400 focus:shadow-[0_0_0_4px_rgba(99,102,241,0.12)]"
               >
                 <option value="">Unassigned</option>
@@ -203,6 +256,7 @@ export function CardModal({
               </span>
             )}
           </div>
+          {conflictNote("assigneeId", (id) => (id === null ? "unassigned" : nameOf(id)))}
         </Section>
 
         {/* Description */}
@@ -210,11 +264,12 @@ export function CardModal({
           <textarea
             value={description}
             readOnly={!canEdit}
-            onChange={(e) => setDescription(e.target.value)}
+            onChange={(e) => set("description", e.target.value)}
             rows={5}
             placeholder={canEdit ? "Add a description…" : "No description"}
             className="w-full resize-y rounded-xl border border-line bg-canvas px-3 py-2 text-sm leading-relaxed text-zinc-900 outline-none transition-all duration-200 focus:border-brand-400 focus:bg-white focus:shadow-[0_0_0_4px_rgba(99,102,241,0.12)] read-only:text-zinc-600"
           />
+          {conflictNote("description", quoted)}
         </Section>
 
         {error && (
@@ -225,11 +280,11 @@ export function CardModal({
 
         <div className="mt-6 flex items-center justify-between border-t border-line pt-4">
           {/* A card deleted out from under us can't be deleted or saved — only closed. */}
-          {canEdit && conflict !== "deleted" ? (
+          {canEdit && !deleted ? (
             <InlineConfirmButton onConfirm={onDelete} label="Delete card" />
           ) : (
             <span className="text-xs text-zinc-500">
-              {conflict === "deleted"
+              {deleted
                 ? "This card no longer exists."
                 : "You have view-only access to this board."}
             </span>
@@ -241,13 +296,13 @@ export function CardModal({
               disabled={saving}
               className="press rounded-lg border border-line-strong px-3.5 py-2 text-sm font-medium text-zinc-700 hover:bg-sunken disabled:opacity-50"
             >
-              {canEdit && conflict !== "deleted" ? "Cancel" : "Close"}
+              {canEdit && !deleted ? "Cancel" : "Close"}
             </button>
-            {canEdit && conflict !== "deleted" && (
+            {canEdit && !deleted && (
               <button
                 type="button"
                 onClick={save}
-                disabled={saving}
+                disabled={saving || unsettled}
                 className="press inline-flex items-center gap-2 rounded-lg bg-gradient-to-br from-brand-500 to-violet-600 px-4 py-2 text-sm font-semibold text-white shadow-[var(--shadow-brand)] disabled:opacity-50 disabled:shadow-none"
               >
                 {saving && (

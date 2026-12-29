@@ -40,12 +40,15 @@ export type FieldError = { field: string; message: string };
 export class ApiError extends Error {
   readonly status: number;
   readonly fieldErrors: FieldError[];
+  /** On an edit conflict (409), the resource as it is now. */
+  readonly current: unknown;
 
-  constructor(status: number, message: string, fieldErrors: FieldError[] = []) {
+  constructor(status: number, message: string, fieldErrors: FieldError[] = [], current: unknown = null) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.fieldErrors = fieldErrors;
+    this.current = current;
   }
 }
 
@@ -54,13 +57,9 @@ type ApiErrorBody = {
   status?: number;
   message?: string;
   fieldErrors?: FieldError[];
+  current?: unknown;
 };
 
-/**
- * Core fetch: sends JSON, parses JSON, and turns any non-2xx into a thrown {@link ApiError}
- * so callers only deal with success values plus one error type. A total network failure
- * (backend down) also becomes an `ApiError` with status 0 — never an unhandled rejection.
- */
 /**
  * A random id for this browser tab, sent with every request. The server copies it onto the board
  * event the request causes, so this tab can skip its own echo while the same user's other tabs
@@ -68,6 +67,11 @@ type ApiErrorBody = {
  */
 export const TAB_ID = Math.random().toString(36).slice(2) + Date.now().toString(36);
 
+/**
+ * Core fetch: sends JSON, parses JSON, and turns any non-2xx into a thrown {@link ApiError}
+ * so callers only deal with success values plus one error type. A total network failure
+ * (backend down) also becomes an `ApiError` with status 0 — never an unhandled rejection.
+ */
 export async function apiFetch<T>(path: string, options: RequestInit = {}): Promise<T> {
   if (!API_URL) {
     throw new ApiError(0, "NEXT_PUBLIC_API_URL is not set");
@@ -91,6 +95,7 @@ export async function apiFetch<T>(path: string, options: RequestInit = {}): Prom
       res.status,
       body.message ?? `Request failed (HTTP ${res.status})`,
       body.fieldErrors ?? [],
+      body.current ?? null,
     );
   }
 

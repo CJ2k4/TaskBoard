@@ -65,7 +65,8 @@ class CardIntegrationTest extends IntegrationTest {
 
         mvc.perform(auth(patch("/api/cards/" + cardId), token)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"title\":\"Final\",\"description\":\"the details\"}"))
+                        .content("{\"title\":{\"from\":\"Draft\",\"to\":\"Final\"},"
+                                + "\"description\":{\"from\":null,\"to\":\"the details\"}}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.title").value("Final"))
                 .andExpect(jsonPath("$.description").value("the details"));
@@ -91,7 +92,7 @@ class CardIntegrationTest extends IntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON).content("{\"title\":\"Intruder\"}"))
                 .andExpect(status().isNotFound());
         mvc.perform(auth(patch("/api/cards/" + cardId), bob)
-                        .contentType(MediaType.APPLICATION_JSON).content("{\"title\":\"Hacked\"}"))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"title\":{\"from\":\"Alice's\",\"to\":\"Hacked\"}}"))
                 .andExpect(status().isNotFound());
         mvc.perform(auth(delete("/api/cards/" + cardId), bob)).andExpect(status().isNotFound());
     }

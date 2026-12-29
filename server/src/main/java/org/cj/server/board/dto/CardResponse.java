@@ -14,6 +14,7 @@ public record CardResponse(
         String description,
         String label,
         UUID assigneeId,
+        UUID editedBy,
         String rank,
         Instant createdAt,
         Instant updatedAt) {
@@ -27,6 +28,7 @@ public record CardResponse(
                 card.getDescription(),
                 card.getLabel(),
                 card.getAssigneeId(),
+                card.getEditedBy(),
                 card.getRank(),
                 card.getCreatedAt(),
                 card.getUpdatedAt());

@@ -1,6 +1,7 @@
 package org.cj.server.board.controller;
 
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import org.springframework.http.HttpStatus;
@@ -18,9 +19,9 @@ import org.springframework.web.bind.annotation.RestController;
 import org.cj.server.auth.security.AuthPrincipal;
 import org.cj.server.board.dto.BinnedCardResponse;
 import org.cj.server.board.dto.CardResponse;
+import org.cj.server.board.dto.FieldChange;
 import org.cj.server.board.dto.CreateCardRequest;
 import org.cj.server.board.dto.MoveCardRequest;
-import org.cj.server.board.dto.UpdateCardRequest;
 import org.cj.server.board.service.BinPurgeJob;
 import org.cj.server.board.service.CardService;
 
@@ -50,10 +51,9 @@ public class CardController {
 
     @PatchMapping("/api/cards/{id}")
     public CardResponse update(@PathVariable UUID id,
-                               @Valid @RequestBody UpdateCardRequest req,
+                               @RequestBody Map<String, FieldChange> changes,
                                @AuthenticationPrincipal AuthPrincipal me) {
-        return CardResponse.from(cardService.update(
-                id, me.userId(), req.title(), req.description(), req.label(), req.assigneeId()));
+        return CardResponse.from(cardService.update(id, me.userId(), changes));
     }
 
     /**
