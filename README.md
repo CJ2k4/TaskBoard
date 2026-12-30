@@ -110,7 +110,18 @@ deploy the backend with a placeholder origin first and correct it at the end.
    production URL, replacing the placeholder. The service restarts; no rebuild and no frontend
    redeploy.
 
-Adding a custom domain later means redoing steps 6 and 7 with the new origin.
+8. **Put both halves on one domain** (required: the refresh cookie only works there). The browser
+   sends the `SameSite=Strict` refresh cookie only when the page and the API are on the same site,
+   and `*.vercel.app` and `*.onrender.com` are two different sites. With a domain `example.com`:
+   - **Vercel → Project → Settings → Domains** → add `app.example.com`, and add the DNS record it
+     shows at your DNS provider. Redirect the `*.vercel.app` production URL to it (same page).
+   - **Render → the web service → Settings → Custom Domains** → add `api.example.com`, and add
+     the CNAME it shows. Wait until both show as verified with a certificate.
+   - **Vercel env** `NEXT_PUBLIC_API_URL=https://api.example.com`, then redeploy (build-time value).
+   - **Google client** (step 6): add `https://app.example.com`.
+   - **Render env** `APP_CORS_ALLOWED_ORIGINS=https://app.example.com` (step 7).
+
+   Everyone signs in once on the new address: the browser keeps sign-in per site.
 
 ### Connecting to Neon
 
@@ -160,7 +171,7 @@ Everything on Render is set by `render.yaml`; the table is what it sets and why.
 | `PORT` | Render | no | Render injects it (10000 by default) and `application.properties` reads it; pinned to `8080` so the bound port, `EXPOSE` and Render's detection agree |
 | `JAVA_OPTS` | Render | no | overrides the Dockerfile's 256 MB-sized defaults without a rebuild — the blueprint sets the 512 MB variant. See below |
 | `DB_POOL_SIZE` / `TOMCAT_MAX_THREADS` | Render | no | default `5` / `25`, both sized for a small container |
-| `NEXT_PUBLIC_API_URL` | Vercel | yes | **inlined at build time**, no trailing slash. `wss://` is derived from it |
+| `NEXT_PUBLIC_API_URL` | Vercel | yes | **inlined at build time**, no trailing slash. `wss://` is derived from it. Must be on the same site as the frontend (`api.example.com` next to `app.example.com`), or the refresh cookie is never sent |
 | `NEXT_PUBLIC_GOOGLE_CLIENT_ID` | Vercel | yes | **inlined at build time**; unset = nobody can sign in |
 
 Preview deployments won't be able to sign in: Google's Authorized JavaScript origins accepts no
@@ -206,8 +217,11 @@ each spin-down.
 - `/api/health` is a **liveness ping only** and does not touch the database. That is deliberate: a
   restart on a brief DB hiccup would drop every open board's WebSocket, and Flyway already proves the
   database at startup.
-- Refresh tokens live in `localStorage`. They are random strings stored hashed in `refresh_token`,
-  swapped on every refresh, and **revoked on logout**. Reusing a token that was already swapped
+- Refresh tokens live in an **httpOnly cookie** (`tb_refresh`: `Secure`, `SameSite=Strict`,
+  `Path=/api/auth`), so no script in the page can read one. `/api/auth/*` also requires the
+  `X-Client-Id` header the app sends, which another site's form can't add (CSRF). The tokens are
+  random strings stored hashed in `refresh_token`, swapped on every refresh, and **revoked on
+  logout**. Reusing a token that was already swapped
   (more than 30 s later) ends that whole session. Access tokens are still stateless JWTs, so one
   keeps working up to 15 minutes after logout. To sign everyone out:
   `DELETE FROM refresh_token;` (rotating `JWT_SECRET` also kills the access tokens).

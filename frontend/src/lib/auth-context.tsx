@@ -3,15 +3,18 @@
 /**
  * The client-side session: who's logged in, and the token used to prove it.
  *
- * Token strategy (a deliberate learning-time trade-off):
+ * Token strategy:
  *  - The **access token** lives only in memory (React state + a ref). It vanishes on
  *    reload, which is the point — a short-lived credential shouldn't linger on disk.
- *  - The **refresh token** is persisted to `localStorage`, so a reload can exchange it
- *    for a fresh access token and keep the user logged in. This is XSS-exposed; we chose
- *    it over httpOnly cookies to keep the flow simple while learning.
+ *  - The **refresh token** is an httpOnly cookie the server sets on the API's own domain. No
+ *    script here (or injected into the page) can read it; the browser sends it to
+ *    `/api/auth/*` by itself, so a reload can still trade it for a fresh access token.
+ *  - `localStorage` keeps only a "signed in" flag, which is not a secret. It decides whether a
+ *    page load tries a refresh at all, so visitors who never signed in (the landing page) make
+ *    no API call.
  *
  * The `status` field is a three-state machine, and the third state matters: on first load
- * we don't yet know if the stored refresh token is still valid, so we sit in `loading`
+ * we don't yet know if the refresh cookie is still valid, so we sit in `loading`
  * until the bootstrap call resolves. Without it, a protected page would briefly see
  * "no user" and wrongly bounce a logged-in user to /login.
  */
@@ -28,7 +31,9 @@ import {
 
 import { ApiError, apiFetch, authApi, type User } from "@/lib/api";
 
-const REFRESH_KEY = "taskboard.refreshToken";
+const SIGNED_IN_KEY = "taskboard.signedIn";
+/** Where the refresh token lived before it moved to a cookie; removed on sight. */
+const OLD_REFRESH_KEY = "taskboard.refreshToken";
 
 type Status = "loading" | "authenticated" | "unauthenticated";
 
@@ -58,36 +63,32 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // synchronously (not tied to a render), which authenticated fetches will want.
   const accessTokenRef = useRef<string | null>(null);
 
-  /** Commit a fresh auth result: access token in memory, refresh token to storage. */
-  const applySession = useCallback(
-    (accessToken: string, refreshToken: string, nextUser: User) => {
-      accessTokenRef.current = accessToken;
-      localStorage.setItem(REFRESH_KEY, refreshToken);
-      setUser(nextUser);
-      setStatus("authenticated");
-    },
-    [],
-  );
+  /** Commit a fresh auth result: access token in memory, a "signed in" flag to storage. */
+  const applySession = useCallback((accessToken: string, nextUser: User) => {
+    accessTokenRef.current = accessToken;
+    localStorage.setItem(SIGNED_IN_KEY, "1");
+    setUser(nextUser);
+    setStatus("authenticated");
+  }, []);
 
   const clearSession = useCallback(() => {
     accessTokenRef.current = null;
-    localStorage.removeItem(REFRESH_KEY);
+    localStorage.removeItem(SIGNED_IN_KEY);
     setUser(null);
     setStatus("unauthenticated");
   }, []);
 
-  // Bootstrap once on mount: try to restore a session from the stored refresh token.
-  // Exchange it for a fresh pair — the backend rotates the refresh token, so we save the new one
-  // that comes back. Having nothing stored resolves to null and lands in the same place as a
-  // failed refresh (expired/invalid/tampered): logged out. Routing both paths through the promise
-  // is what keeps the effect body itself free of synchronous state updates.
+  // Bootstrap once on mount: if this browser signed in before, trade the refresh cookie for an
+  // access token (the server rotates the cookie as it does). Never signed in resolves to null and
+  // lands in the same place as a failed refresh: logged out. Routing both paths through the
+  // promise is what keeps the effect body itself free of synchronous state updates.
   useEffect(() => {
     let cancelled = false;
-    const stored = localStorage.getItem(REFRESH_KEY);
-    Promise.resolve(stored ? authApi.refresh(stored) : null)
+    localStorage.removeItem(OLD_REFRESH_KEY);
+    Promise.resolve(localStorage.getItem(SIGNED_IN_KEY) ? authApi.refresh() : null)
       .then((res) => {
         if (cancelled) return;
-        if (res) applySession(res.accessToken, res.refreshToken, res.user);
+        if (res) applySession(res.accessToken, res.user);
         else clearSession();
       })
       .catch(() => {
@@ -101,7 +102,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const loginWithGoogle = useCallback(
     async (idToken: string) => {
       const res = await authApi.google(idToken);
-      applySession(res.accessToken, res.refreshToken, res.user);
+      applySession(res.accessToken, res.user);
     },
     [applySession],
   );
@@ -109,8 +110,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // Sign out here at once; ending the session on the server is best effort, so a network
   // failure still leaves this device signed out.
   const logout = useCallback(() => {
-    const stored = localStorage.getItem(REFRESH_KEY);
-    if (stored) authApi.logout(stored).catch(() => {});
+    authApi.logout().catch(() => {});
     clearSession();
   }, [clearSession]);
 
@@ -138,14 +138,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         if (!(err instanceof ApiError) || err.status !== 401) {
           throw err;
         }
-        const stored = localStorage.getItem(REFRESH_KEY);
-        if (!stored) {
-          clearSession();
-          throw err;
-        }
         try {
-          const res = await authApi.refresh(stored);
-          applySession(res.accessToken, res.refreshToken, res.user);
+          const res = await authApi.refresh();
+          applySession(res.accessToken, res.user);
         } catch {
           // The refresh token is dead too — this is a real logout, not a blip.
           clearSession();
