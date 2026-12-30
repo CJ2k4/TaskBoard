@@ -1,5 +1,6 @@
 package org.cj.server.auth;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -7,6 +8,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.util.UUID;
+
+import jakarta.servlet.http.Cookie;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -16,9 +19,10 @@ import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.ResultActions;
 
 import org.cj.server.auth.dto.GoogleLoginRequest;
-import org.cj.server.auth.dto.RefreshRequest;
 import org.cj.server.auth.service.GoogleTokenVerifier;
 import org.cj.server.auth.service.GoogleTokenVerifier.GoogleAccount;
 
@@ -28,7 +32,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 /**
  * Token-lifecycle integration test: boots the real app (real Postgres, real security filter
  * chain) and drives the auth endpoints over HTTP. Since sign-in is Google-only, tokens are
- * obtained by exchanging a (stubbed) Google ID token; from there we exercise refresh rotation,
+ * obtained by exchanging a (stubbed) Google ID token; from there we exercise the refresh cookie, rotation,
  * {@code /api/me}, and the removal of the old password endpoints.
  */
 @SpringBootTest
@@ -51,34 +55,66 @@ class AuthIntegrationTest {
         return "u-" + UUID.randomUUID() + "@example.com";
     }
 
-    /** Sign in via Google (stubbed verifier) and return the AuthResponse JSON. */
-    private JsonNode signIn(String email) throws Exception {
+    private static final String COOKIE = "tb_refresh";
+
+    /** A finished response: its JSON body and the refresh cookie it set (null if none). */
+    private record Answer(JsonNode body, Cookie cookie) {}
+
+    private Answer answer(MvcResult r) throws Exception {
+        String json = r.getResponse().getContentAsString();
+        return new Answer(json.isEmpty() ? null : om.readTree(json), r.getResponse().getCookie(COOKIE));
+    }
+
+    /** Sign in via Google (stubbed verifier). */
+    private Answer signIn(String email) throws Exception {
         String token = "tok-" + email;
         when(googleTokenVerifier.verify(token))
                 .thenReturn(new GoogleAccount(email, "Ada", null, true));
-        String json = mvc.perform(post("/api/auth/google")
+        return answer(mvc.perform(post("/api/auth/google")
+                        .header("X-Client-Id", "tab-1")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(om.writeValueAsString(new GoogleLoginRequest(token))))
                 .andExpect(status().isOk())
-                .andReturn().getResponse().getContentAsString();
-        return om.readTree(json);
+                .andReturn());
+    }
+
+    private String refreshTokenOf(String email) throws Exception {
+        return signIn(email).cookie().getValue();
+    }
+
+    private ResultActions refresh(String refreshToken) throws Exception {
+        return mvc.perform(post("/api/auth/refresh").header("X-Client-Id", "tab-1")
+                .cookie(new Cookie(COOKIE, refreshToken)));
+    }
+
+    private String refreshed(String refreshToken) throws Exception {
+        return answer(refresh(refreshToken).andExpect(status().isOk()).andReturn()).cookie().getValue();
     }
 
     @Test
-    void googleSignInReturnsTokensAndUserWithoutPasswordHash() throws Exception {
+    void signInSetsTheRefreshTokenAsACookieScriptsCannotRead() throws Exception {
         String email = uniqueEmail();
-        JsonNode res = signIn(email);
+        Answer res = signIn(email);
 
-        org.assertj.core.api.Assertions.assertThat(res.get("accessToken").asText()).isNotEmpty();
-        org.assertj.core.api.Assertions.assertThat(res.get("refreshToken").asText()).isNotEmpty();
-        org.assertj.core.api.Assertions.assertThat(res.get("user").get("email").asText()).isEqualTo(email);
-        org.assertj.core.api.Assertions.assertThat(res.toString().toLowerCase()).doesNotContain("password");
+        assertThat(res.body().get("accessToken").asText()).isNotEmpty();
+        assertThat(res.body().get("user").get("email").asText()).isEqualTo(email);
+        assertThat(res.body().has("refreshToken")).as("refresh token must not be readable by page scripts").isFalse();
+        assertThat(res.body().toString().toLowerCase()).doesNotContain("password");
+
+        Cookie c = res.cookie();
+        assertThat(c).isNotNull();
+        assertThat(c.getValue()).isNotBlank();
+        assertThat(c.isHttpOnly()).isTrue();
+        assertThat(c.getSecure()).isTrue();
+        assertThat(c.getPath()).isEqualTo("/api/auth");
+        assertThat(c.getMaxAge()).isEqualTo(7 * 24 * 3600);
+        assertThat(c.getAttribute("SameSite")).isEqualTo("Strict");
     }
 
     @Test
     void accessTokenUnlocksMe() throws Exception {
         String email = uniqueEmail();
-        String accessToken = signIn(email).get("accessToken").asText();
+        String accessToken = signIn(email).body().get("accessToken").asText();
 
         mvc.perform(get("/api/me").header("Authorization", "Bearer " + accessToken))
                 .andExpect(status().isOk())
@@ -99,47 +135,51 @@ class AuthIntegrationTest {
     }
 
     @Test
-    void refreshTokenYieldsWorkingAccessToken() throws Exception {
+    void refreshWithTheCookieGivesAWorkingAccessTokenAndANewCookie() throws Exception {
         String email = uniqueEmail();
-        String refreshToken = signIn(email).get("refreshToken").asText();
+        String first = refreshTokenOf(email);
 
-        String body = mvc.perform(post("/api/auth/refresh")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(om.writeValueAsString(new RefreshRequest(refreshToken))))
-                .andExpect(status().isOk())
-                .andReturn().getResponse().getContentAsString();
-        String access = om.readTree(body).get("accessToken").asText();
+        Answer res = answer(refresh(first).andExpect(status().isOk()).andReturn());
+        assertThat(res.body().has("refreshToken")).isFalse();
+        assertThat(res.cookie().getValue()).isNotEqualTo(first);
+        assertThat(res.cookie().isHttpOnly()).isTrue();
 
-        mvc.perform(get("/api/me").header("Authorization", "Bearer " + access))
+        mvc.perform(get("/api/me").header("Authorization", "Bearer " + res.body().get("accessToken").asText()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.email").value(email));
     }
 
     @Test
-    void refreshRejectsAnAccessTokenInPlaceOfRefresh() throws Exception {
-        String accessToken = signIn(uniqueEmail()).get("accessToken").asText();
+    void refreshWithoutTheClientHeaderIsRefused() throws Exception {
+        // A form on another site can send a request with cookies, but it cannot add a header.
+        String token = refreshTokenOf(uniqueEmail());
 
-        mvc.perform(post("/api/auth/refresh")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(om.writeValueAsString(new RefreshRequest(accessToken))))
+        mvc.perform(post("/api/auth/refresh").cookie(new Cookie(COOKIE, token)))
+                .andExpect(status().isForbidden());
+        mvc.perform(post("/api/auth/logout").cookie(new Cookie(COOKIE, token)))
+                .andExpect(status().isForbidden());
+        refreshed(token); // neither attempt touched the session
+    }
+
+    @Test
+    void refreshWithoutACookieIs401() throws Exception {
+        mvc.perform(post("/api/auth/refresh").header("X-Client-Id", "tab-1"))
                 .andExpect(status().isUnauthorized());
     }
 
-    private org.springframework.test.web.servlet.ResultActions refresh(String refreshToken) throws Exception {
-        return mvc.perform(post("/api/auth/refresh")
-                .contentType(MediaType.APPLICATION_JSON)
-                .content(om.writeValueAsString(new RefreshRequest(refreshToken))));
-    }
+    @Test
+    void aRefusedRefreshClearsTheCookie() throws Exception {
+        Cookie cleared = refresh("not-a-real-token").andExpect(status().isUnauthorized())
+                .andReturn().getResponse().getCookie(COOKIE);
 
-    private String refreshed(String refreshToken) throws Exception {
-        return om.readTree(refresh(refreshToken).andExpect(status().isOk())
-                .andReturn().getResponse().getContentAsString()).get("refreshToken").asText();
+        assertThat(cleared).isNotNull();
+        assertThat(cleared.getMaxAge()).isZero();
     }
 
     @Test
     void aRotatedTokenUsedAgainLaterEndsTheWholeSession() throws Exception {
         String email = uniqueEmail();
-        String first = signIn(email).get("refreshToken").asText();
+        String first = refreshTokenOf(email);
         String second = refreshed(first);
         // A minute later, someone presents the token that was already swapped out: a copy was
         // stolen. Refuse it, and end the session it belongs to, the legitimate copy included.
@@ -154,7 +194,7 @@ class AuthIntegrationTest {
 
     @Test
     void twoTabsRefreshingWithTheSameTokenAtOnceBothStaySignedIn() throws Exception {
-        String first = signIn(uniqueEmail()).get("refreshToken").asText();
+        String first = refreshTokenOf(uniqueEmail());
 
         String tabA = refreshed(first);
         String tabB = refreshed(first); // moments later: a race, not a theft
@@ -164,25 +204,25 @@ class AuthIntegrationTest {
     }
 
     @Test
-    void afterLogoutTheSessionsRefreshTokensAreRefused() throws Exception {
-        String first = signIn(uniqueEmail()).get("refreshToken").asText();
+    void logoutEndsTheSessionAndClearsTheCookie() throws Exception {
+        String first = refreshTokenOf(uniqueEmail());
         String second = refreshed(first);
 
-        mvc.perform(post("/api/auth/logout")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(om.writeValueAsString(new RefreshRequest(second))))
-                .andExpect(status().isNoContent());
+        Cookie cleared = mvc.perform(post("/api/auth/logout").header("X-Client-Id", "tab-1")
+                        .cookie(new Cookie(COOKIE, second)))
+                .andExpect(status().isNoContent())
+                .andReturn().getResponse().getCookie(COOKIE);
+        assertThat(cleared).isNotNull();
+        assertThat(cleared.getMaxAge()).isZero();
 
         refresh(second).andExpect(status().isUnauthorized());
         refresh(first).andExpect(status().isUnauthorized());
     }
 
     @Test
-    void refreshRejectsGarbage() throws Exception {
-        mvc.perform(post("/api/auth/refresh")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(om.writeValueAsString(new RefreshRequest("not-a-real-token"))))
-                .andExpect(status().isUnauthorized());
+    void logoutWithoutACookieIsStill204() throws Exception {
+        mvc.perform(post("/api/auth/logout").header("X-Client-Id", "tab-1"))
+                .andExpect(status().isNoContent());
     }
 
     @Test
@@ -192,14 +232,10 @@ class AuthIntegrationTest {
         mvc.perform(post("/api/auth/register")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"email\":\"a@b.com\",\"password\":\"whatever12\",\"name\":\"x\"}"))
-                .andExpect(result ->
-                        org.assertj.core.api.Assertions.assertThat(result.getResponse().getStatus())
-                                .isGreaterThanOrEqualTo(400));
+                .andExpect(result -> assertThat(result.getResponse().getStatus()).isGreaterThanOrEqualTo(400));
         mvc.perform(post("/api/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"email\":\"a@b.com\",\"password\":\"whatever12\"}"))
-                .andExpect(result ->
-                        org.assertj.core.api.Assertions.assertThat(result.getResponse().getStatus())
-                                .isGreaterThanOrEqualTo(400));
+                .andExpect(result -> assertThat(result.getResponse().getStatus()).isGreaterThanOrEqualTo(400));
     }
 }
