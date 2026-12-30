@@ -30,6 +30,7 @@ import {
 } from "react";
 
 import { ApiError, apiFetch, authApi, type User } from "@/lib/api";
+import { isTransient, refreshUntilAnswered } from "@/lib/refresh-retry";
 
 const SIGNED_IN_KEY = "taskboard.signedIn";
 /** Where the refresh token lived before it moved to a cookie; removed on sight. */
@@ -45,8 +46,9 @@ type AuthContextValue = {
   /**
    * Make an authenticated API call. Attaches the access token, and on a 401 transparently
    * refreshes once and retries — so a token that expired mid-session doesn't surface as an
-   * error to the caller. If the refresh itself fails, the session is cleared and the error
-   * rethrown (the route guard then redirects to /login).
+   * error to the caller. If the server refuses the refresh, the session is cleared and the error
+   * rethrown (the route guard then redirects to /login); if it just couldn't answer, the session
+   * stays and only the error is rethrown.
    */
   authFetch: <T>(path: string, init?: RequestInit) => Promise<T>;
   /** Sign in with a Google ID token (from Google Identity Services) — the only sign-in path. */
@@ -79,13 +81,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   // Bootstrap once on mount: if this browser signed in before, trade the refresh cookie for an
-  // access token (the server rotates the cookie as it does). Never signed in resolves to null and
-  // lands in the same place as a failed refresh: logged out. Routing both paths through the
+  // access token (the server rotates the cookie as it does). No answer, a 429 or a 5xx is retried
+  // while the page shows "Signing you in…"; only the server refusing the cookie signs you out.
+  // Never signed in resolves to null and lands in the same place as a refused refresh: logged out. Routing both paths through the
   // promise is what keeps the effect body itself free of synchronous state updates.
   useEffect(() => {
     let cancelled = false;
     localStorage.removeItem(OLD_REFRESH_KEY);
-    Promise.resolve(localStorage.getItem(SIGNED_IN_KEY) ? authApi.refresh() : null)
+    Promise.resolve(localStorage.getItem(SIGNED_IN_KEY) ? refreshUntilAnswered(authApi.refresh) : null)
       .then((res) => {
         if (cancelled) return;
         if (res) applySession(res.accessToken, res.user);
@@ -141,9 +144,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         try {
           const res = await authApi.refresh();
           applySession(res.accessToken, res.user);
-        } catch {
-          // The refresh token is dead too — this is a real logout, not a blip.
-          clearSession();
+        } catch (refreshErr) {
+          // A refused refresh is a real logout. A blip (no answer, 429, 5xx) keeps the session,
+          // so the next call tries again; this call still fails with its own error.
+          if (!isTransient(refreshErr)) clearSession();
           throw err;
         }
         // Retry once with the freshly minted access token.
