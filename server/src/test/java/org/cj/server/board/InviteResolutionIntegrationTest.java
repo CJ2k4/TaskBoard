@@ -49,7 +49,7 @@ class InviteResolutionIntegrationTest {
         String token = "tok-" + email;
         when(googleTokenVerifier.verify(token))
                 .thenReturn(new GoogleAccount(email, "Ada", null, true));
-        String json = mvc.perform(post("/api/auth/google")
+        String json = mvc.perform(post("/api/auth/google").header("X-Client-Id", "tab-1")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(om.writeValueAsString(new GoogleLoginRequest(token))))
                 .andExpect(status().isOk())

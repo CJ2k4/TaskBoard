@@ -22,11 +22,13 @@ export type User = {
   createdAt: string;
 };
 
-/** Response of register/login/refresh, mirroring the backend's `AuthResponse`. */
+/**
+ * Response of sign-in and refresh, mirroring the backend's `AuthResponse`. The refresh token is
+ * not here: the server sets it as an httpOnly cookie that this code never sees.
+ */
 export type AuthResponse = {
   user: User;
   accessToken: string;
-  refreshToken: string;
 };
 
 /** One invalid field, from the backend's validation error body. */
@@ -108,25 +110,21 @@ export async function apiFetch<T>(path: string, options: RequestInit = {}): Prom
 
 /** Typed wrappers for each auth endpoint. Sign-in is Google-only. */
 export const authApi = {
-  /** Exchange a Google Sign-In ID token for our own token pair (find-or-create by email). */
+  // These three send and receive the refresh cookie, hence `credentials: "include"`.
+
+  /** Exchange a Google Sign-In ID token for an access token; the server sets the refresh cookie. */
   google: (idToken: string) =>
     apiFetch<AuthResponse>("/api/auth/google", {
       method: "POST",
+      credentials: "include",
       body: JSON.stringify({ idToken }),
     }),
 
-  refresh: (refreshToken: string) =>
-    apiFetch<AuthResponse>("/api/auth/refresh", {
-      method: "POST",
-      body: JSON.stringify({ refreshToken }),
-    }),
+  /** Swap the refresh cookie for a new one plus a fresh access token. */
+  refresh: () => apiFetch<AuthResponse>("/api/auth/refresh", { method: "POST", credentials: "include" }),
 
-  /** End the session this refresh token belongs to (204 whether or not the server knew it). */
-  logout: (refreshToken: string) =>
-    apiFetch<void>("/api/auth/logout", {
-      method: "POST",
-      body: JSON.stringify({ refreshToken }),
-    }),
+  /** End this session and clear the cookie (204 either way). */
+  logout: () => apiFetch<void>("/api/auth/logout", { method: "POST", credentials: "include" }),
 
   me: (accessToken: string) =>
     apiFetch<User>("/api/me", {

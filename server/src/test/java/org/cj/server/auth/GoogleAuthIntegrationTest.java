@@ -3,6 +3,7 @@ package org.cj.server.auth;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.cookie;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -57,11 +58,12 @@ class GoogleAuthIntegrationTest {
         when(googleTokenVerifier.verify("any-token-the-stub-ignores"))
                 .thenReturn(new GoogleAccount(email, "Grace Hopper", "https://pic.example/g.png", true));
 
-        String raw = mvc.perform(post("/api/auth/google")
+        String raw = mvc.perform(post("/api/auth/google").header("X-Client-Id", "tab-1")
                         .contentType(MediaType.APPLICATION_JSON).content(googleBody()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.accessToken").isNotEmpty())
-                .andExpect(jsonPath("$.refreshToken").isNotEmpty())
+                .andExpect(jsonPath("$.refreshToken").doesNotExist())
+                .andExpect(cookie().httpOnly("tb_refresh", true))
                 .andExpect(jsonPath("$.user.email").value(email))
                 .andExpect(jsonPath("$.user.name").value("Grace Hopper"))
                 .andExpect(jsonPath("$.user.imageUrl").value("https://pic.example/g.png"))
@@ -78,7 +80,7 @@ class GoogleAuthIntegrationTest {
         // First sign-in creates the account (no avatar yet).
         when(googleTokenVerifier.verify("any-token-the-stub-ignores"))
                 .thenReturn(new GoogleAccount(email, "Ada", null, true));
-        String first = mvc.perform(post("/api/auth/google")
+        String first = mvc.perform(post("/api/auth/google").header("X-Client-Id", "tab-1")
                         .contentType(MediaType.APPLICATION_JSON).content(googleBody()))
                 .andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();
@@ -88,7 +90,7 @@ class GoogleAuthIntegrationTest {
         // and the avatar is backfilled onto the previously-avatarless account.
         when(googleTokenVerifier.verify("any-token-the-stub-ignores"))
                 .thenReturn(new GoogleAccount(email, "Ada", "https://pic.example/ada.png", true));
-        String second = mvc.perform(post("/api/auth/google")
+        String second = mvc.perform(post("/api/auth/google").header("X-Client-Id", "tab-1")
                         .contentType(MediaType.APPLICATION_JSON).content(googleBody()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.user.email").value(email))
@@ -104,7 +106,7 @@ class GoogleAuthIntegrationTest {
         when(googleTokenVerifier.verify("any-token-the-stub-ignores"))
                 .thenReturn(new GoogleAccount(uniqueEmail(), "Nobody", null, false));
 
-        mvc.perform(post("/api/auth/google")
+        mvc.perform(post("/api/auth/google").header("X-Client-Id", "tab-1")
                         .contentType(MediaType.APPLICATION_JSON).content(googleBody()))
                 .andExpect(status().isUnauthorized());
     }
